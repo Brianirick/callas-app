@@ -27,9 +27,10 @@ for _stream in (sys.stdout, sys.stderr):
 import boto3
 import fitz
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
 
+import proof3d
 import ws_pdf_tools as ws
 
 BASE_DIR     = Path(__file__).parent
@@ -98,8 +99,10 @@ def _fetch_cutpath(name: str) -> None:
         boto3.client("s3").download_file(S3_BUCKET, S3_CUTPATH_PREFIX + name,
                                          str(CUTPATHS_DIR / name))
     except Exception as e:
-        # run_recipe logs "cutpath not found" and continues, same as the Streamlit app
+        # run_recipe would carry on and return a production file with no cutpath; fail instead
+        # so quickproof-api falls back to pdftoolbox
         print(f"[S3 fetch error] {S3_CUTPATH_PREFIX + name}: {e}")
+        raise HTTPException(502, f"Cutpath '{name}' could not be fetched from S3")
 
 
 @app.get("/health")
@@ -232,9 +235,6 @@ def finish(file: UploadFile = File(...), product: str = Form(...),
     recipe = find_recipe(product)
     if recipe is None:
         raise HTTPException(404, f"No callas-app recipe for product '{product}'")
-    workdir = tempfile.mkdtemp(prefix="callas_")
-    src = _save_upload(file, workdir, "in.pdf")
-
     # Art is already preflighted, overlaid and cut by earlier calls; run finishing only
     recipe = dict(recipe, preflight="", overlay="", cutpath="", check_size={})
     lbl = recipe.get("labels") or (recipe["finishing"] if isinstance(recipe.get("finishing"), dict)
@@ -248,8 +248,41 @@ def finish(file: UploadFile = File(...), product: str = Form(...),
     _fetch_cutpath(recipe.get("impose_cutpath"))
     _fetch_cutpath(recipe.get("finishing_cutpath"))
 
+    workdir = tempfile.mkdtemp(prefix="callas_")
+    src = _save_upload(file, workdir, "in.pdf")
     result = ws.run_recipe(src, recipe, profiles_dir=str(PROFILES_DIR),
                            cutpaths_dir=str(CUTPATHS_DIR))
     out = os.path.join(workdir, "out.pdf")
     shutil.copy2(result["finished_pdf"], out)
     return _respond(out, workdir, "application/pdf")
+
+
+@app.post("/model3d", dependencies=[Depends(require_api_key)])
+def model3d(file: UploadFile = File(...), product: str = Form(...), format: str = Form("html")):
+    """3D proof of the art: `html` = interactive viewer page, `glb` = textured model.
+    204 when the product has no 3D mesh. Tent pages map to sides: Front, Right, Back, Left;
+    flags use page 1."""
+    if format not in ("html", "glb"):
+        raise HTTPException(400, "format must be html or glb")
+    recipe = find_recipe(product) or {}
+    mesh = recipe.get("mesh") or ""
+    if not proof3d.has_mesh(mesh):
+        return Response(status_code=204)
+    workdir = tempfile.mkdtemp(prefix="callas_")
+    try:
+        src = _save_upload(file, workdir, "in.pdf")
+        jpegs = []
+        with fitz.open(src) as doc:
+            # export_jpeg returns page 1 only when pdftocairo is installed, so render page by page
+            for i in range(min(len(doc), 4 if mesh.startswith("tent") else 1)):
+                one = os.path.join(workdir, f"p{i}.pdf")
+                with fitz.open() as single:
+                    single.insert_pdf(doc, from_page=i, to_page=i)
+                    single.save(one)
+                jpegs.append(ws.export_jpeg(one, os.path.join(workdir, f"p{i}.jpg"))[0])
+        if format == "glb":
+            return Response(proof3d.build_glb(mesh, jpegs), media_type="model/gltf-binary")
+        return Response(proof3d.build_viewer_html(mesh, jpegs, recipe.get("name") or product),
+                        media_type="text/html")
+    finally:
+        shutil.rmtree(workdir, True)

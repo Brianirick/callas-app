@@ -203,3 +203,116 @@ def test_finish_without_finishing_returns_art(client, tmp_path):
 
 def test_finish_unknown_product_404(client, tmp_path):
     assert post(client, "/finish", {"file": make_pdf(tmp_path / "a.pdf")}, {"product": "nope"}).status_code == 404
+
+
+@pytest.fixture
+def client3d(client):
+    import callas_api
+    for name, mesh in (("throw", "throw-6ft-3"), ("tent", "tent-10ft"), ("flag", "flag14-single"),
+                       ("escape", "../secrets")):
+        (callas_api.PROFILES_DIR / f"{name}.json").write_text(
+            json.dumps({"type": "recipe", "name": name, "mesh": mesh}))
+    return client
+
+
+def glb_json(data):
+    import struct
+    magic, version, total, n, kind = struct.unpack_from("<4sIIII", data)
+    assert (magic, version, total, kind) == (b"glTF", 2, len(data), 0x4E4F534A)
+    g, blob = json.loads(data[20:20 + n]), data[28 + n:]
+    assert g["buffers"][0]["byteLength"] == len(blob)
+    for v in g["bufferViews"]:
+        assert v["byteOffset"] % 4 == 0 and v["byteOffset"] + v["byteLength"] <= len(blob)
+    assert all(a["bufferView"] < len(g["bufferViews"]) for a in g["accessors"])
+    return g, blob
+
+
+def center_pixel(g, blob, material):
+    import io
+    from PIL import Image
+    m = next(x for x in g["materials"] if x["name"] == material)
+    v = g["bufferViews"][g["images"][m["pbrMetallicRoughness"]["baseColorTexture"]["index"]]["bufferView"]]
+    im = Image.open(io.BytesIO(blob[v["byteOffset"]:v["byteOffset"] + v["byteLength"]]))
+    return tuple(c > 128 for c in im.getpixel((im.width // 2, im.height // 2)))
+
+
+def test_model3d_every_mesh_builds(tmp_path):
+    import proof3d
+    from PIL import Image
+    jpg = tmp_path / "a.jpg"
+    Image.new("RGB", (1260, 870), (255, 0, 0)).save(jpg)
+    for mesh in proof3d.MESH_INFO:
+        assert proof3d.has_mesh(mesh), mesh
+        glb_json(proof3d.build_glb(mesh, [str(jpg)]))
+
+
+def test_model3d_glb_carries_art(client3d, tmp_path):
+    resp = post(client3d, "/model3d", {"file": make_pdf(tmp_path / "a.pdf", 126.5, 62.25)},
+                {"product": "throw", "format": "glb"})
+    assert resp.status_code == 200
+    assert center_pixel(*glb_json(resp.content), "art") == (True, False, False)
+
+
+def test_model3d_tent_pages_map_to_sides(client3d, tmp_path):
+    doc = fitz.open()
+    for c in [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0)]:   # Front, Right, Back, Left
+        p = doc.new_page(width=126 * 72, height=87.031 * 72)
+        p.draw_rect(p.rect, color=c, fill=c)
+    doc.save(str(tmp_path / "t.pdf"))
+    g, blob = glb_json(post(client3d, "/model3d", {"file": tmp_path / "t.pdf"},
+                            {"product": "tent", "format": "glb"}).content)
+    assert {s: center_pixel(g, blob, s) for s in ("front", "right", "back", "left")} == {
+        "front": (True, False, False), "right": (False, True, False),
+        "back": (False, False, True), "left": (True, True, False)}
+    frame = next(m for m in g["meshes"] if m["name"] == "frame")
+    assert g["materials"][frame["primitives"][0]["material"]]["name"] == "frame"
+
+
+def test_model3d_flag_front_is_art_back_is_washed_out(client3d, tmp_path):
+    resp = post(client3d, "/model3d", {"file": make_pdf(tmp_path / "f.pdf", 30, 160)},
+                {"product": "flag", "format": "glb"})
+    g, blob = glb_json(resp.content)
+    assert center_pixel(g, blob, "front") == (True, False, False)
+    assert center_pixel(g, blob, "back") == (True, True, True)    # red blended 55% toward white
+    pole = next(m for m in g["meshes"] if m["name"] == "pole")
+    assert g["materials"][pole["primitives"][0]["material"]]["name"] == "frame"
+
+
+@pytest.mark.parametrize("product", ["throw", "tent", "flag"])
+def test_model3d_html(client3d, tmp_path, product):
+    resp = post(client3d, "/model3d", {"file": make_pdf(tmp_path / "a.pdf", 126, 87.031)}, {"product": product})
+    assert resp.status_code == 200 and resp.headers["content-type"].startswith("text/html")
+    for token in ("__GLB__", "__JPG__", "__SIDES__", "__PNAME__", "__DIMS__", "__MESH__"):
+        assert token not in resp.text
+
+
+def test_model3d_label_is_escaped(tmp_path):
+    import proof3d
+    from PIL import Image
+    jpg = tmp_path / "a.jpg"
+    Image.new("RGB", (100, 50)).save(jpg)
+    page = proof3d.build_viewer_html("throw-6ft-3", [str(jpg)], '"</script><img src=x>')
+    assert "<img src=x>" not in page and "&quot;&lt;/script&gt;" in page
+
+
+@pytest.mark.parametrize("product", ["no-finish", "unknown", "escape"])
+def test_model3d_without_mesh_is_204(client3d, tmp_path, product):
+    assert post(client3d, "/model3d", {"file": make_pdf(tmp_path / "a.pdf")}, {"product": product}).status_code == 204
+
+
+def test_model3d_bad_format_and_key(client3d, tmp_path):
+    pdf = make_pdf(tmp_path / "a.pdf")
+    assert post(client3d, "/model3d", {"file": pdf}, {"product": "throw", "format": "obj"}).status_code == 400
+    assert post(client3d, "/model3d", {"file": pdf}, {"product": "throw"}, key="wrong").status_code == 401
+
+
+def test_finish_missing_cutpath_is_error_not_a_file_without_it(client, tmp_path, monkeypatch):
+    import callas_api
+    (callas_api.PROFILES_DIR / "cut.json").write_text(
+        json.dumps({"type": "recipe", "name": "cut", "impose_cutpath": "missing-CP.pdf"}))
+    monkeypatch.setattr(callas_api, "CUTPATHS_DIR", tmp_path / "cutpaths")
+
+    def no_s3(*a, **k):
+        raise RuntimeError("Unable to locate credentials")
+    monkeypatch.setattr(callas_api.boto3, "client", no_s3)
+    assert post(client, "/finish", {"file": make_pdf(tmp_path / "a.pdf")}, {"product": "cut"}).status_code == 502

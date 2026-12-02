@@ -130,6 +130,21 @@ def test_windows_line_endings_count_as_unchanged(tmp_path, gh):
     assert r["updated"] == [] and r["added"] == [] and gh.downloads == []
 
 
+def test_github_file_with_crlf_is_not_mistaken_for_a_server_edit(tmp_path, gh):
+    # Some recipes (and binary files) are stored on GitHub with CRLF bytes
+    root = tmp_path / "profiles"
+    gh.files["crlf.json"] = b'{\r\n  "name": "c"\r\n}\r\n'
+    gh.files["grommet.pdf"] = b"%PDF\r\n\x00\xff\r\nbinary"
+    gh.run(root)
+    gh.push("c2", Finishing__f=b'{"name":"f2"}')
+    r = gh.run(root)
+    assert r["kept_local_edit"] == [] and r["updated"] == ["Finishing/f.json"]
+    gh.push("c3", crlf=b'{\r\n  "name": "c3"\r\n}\r\n')
+    r = gh.run(root)
+    assert r["kept_local_edit"] == [] and r["updated"] == ["crlf.json"]
+    assert (root / "crlf.json").read_bytes() == gh.files["crlf.json"]
+
+
 def test_blob_sha_matches_git():
     # `git hash-object` of the 3 bytes "hi\n"
     assert s.blob_sha(b"hi\n") == "45b983be36b73c0788dc9cbcb76cbb80fc7bb057"

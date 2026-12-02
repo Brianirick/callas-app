@@ -58,12 +58,14 @@ def blob_sha(data: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def local_sha(path: Path):
-    """blob_sha of a local file, ignoring Windows line endings (a Windows checkout or zip has
-    CRLF where GitHub stores LF, with the same recipe inside)."""
+def local_shas(path: Path) -> set:
+    """blob_sha of a local file as it is and with Windows line endings made LF: a Windows
+    checkout or zip has CRLF where GitHub stores LF, but some files are stored on GitHub
+    with CRLF (or are binary), so either one may be GitHub's. Empty when the file is missing."""
     if not path.exists():
-        return None
-    return blob_sha(path.read_bytes().replace(b"\r\n", b"\n"))
+        return set()
+    data = path.read_bytes()
+    return {blob_sha(data), blob_sha(data.replace(b"\r\n", b"\n"))}
 
 
 def safe_path(root: Path, rel: str) -> Path:
@@ -94,16 +96,16 @@ def sync(root=PROFILES_DIR, check=False, fetch_commit=latest_commit, fetch_tree=
     new_state, todo = {}, []
     for rel, sha in sorted(remote.items()):
         path = safe_path(root, rel)
-        local = local_sha(path)
-        if local == sha:
+        local = local_shas(path)
+        if sha in local:
             new_state[rel] = sha
             continue
-        if local is not None and not first_run and local != synced.get(rel):
+        if local and not first_run and synced.get(rel) not in local:
             # Edited on this server since the last sync: never overwrite it
             report["kept_local_edit"].append(rel)
             new_state[rel] = synced.get(rel)
             continue
-        report["added" if local is None else "updated"].append(rel)
+        report["updated" if local else "added"].append(rel)
         todo.append((rel, sha, path))
 
     def fetch(item):

@@ -186,6 +186,70 @@ def test_overlay_rejects_bad_placement(client, tmp_path):
     assert post(client, "/overlay", {"file": art, "overlay": art}, {"placement": "Left"}).status_code == 400
 
 
+@pytest.mark.parametrize("kind", ["overlay", "cutpath"])
+def test_overlay_cut_to_size_template(client, tmp_path, kind):
+    art = make_pdf(tmp_path / "art.pdf", 24, 12, color=(1, 1, 1))
+    resp = post(client, "/overlay", {"file": art}, {"width_in": "24", "height_in": "12", "kind": kind})
+    assert resp.status_code == 200
+    page = fitz.open(stream=resp.content, filetype="pdf")[0]
+    assert (round(page.rect.width), round(page.rect.height)) == (24 * 72, 12 * 72)
+    pix = page.get_pixmap(dpi=72)
+    magenta = lambda px: px[0] > 200 and px[1] < 80 and px[2] > 200
+    assert magenta(pix.pixel(pix.width // 2, 0))                          # the cut line on the trim
+    assert not magenta(pix.pixel(pix.width // 2, pix.height // 2))
+    assert ("Cut to size 24 x 12 in" in page.get_text()) == (kind == "overlay")
+
+
+def test_overlay_draws_and_names_the_finishing(client, tmp_path):
+    art = make_pdf(tmp_path / "art.pdf", 96, 48, color=(1, 1, 1))
+    fin = json.dumps({"fin": "pole", "size": "2.5 in", "where": "Top and bottom"})
+    page = fitz.open(stream=post(client, "/overlay", {"file": art},
+                                 {"width_in": "96", "height_in": "48", "finishing": fin}).content, filetype="pdf")[0]
+    assert "Pole pocket 2.5 in, top and bottom" in page.get_text()
+    pix = page.get_pixmap(dpi=72)
+    green = lambda px: px[1] > px[0] + 40 and px[1] > px[2] + 40
+    assert green(pix.pixel(pix.width // 3, int(2.5 * 72)))                 # the top pocket's fold, 2.5 in down
+
+
+def test_overlay_grommets_on_the_cutpath(client, tmp_path):
+    art = make_pdf(tmp_path / "art.pdf", 48, 24, color=(1, 1, 1))
+    fin = json.dumps({"fin": "grommet-black", "where": "4 corners"})
+    page = fitz.open(stream=post(client, "/overlay", {"file": art},
+                                 {"width_in": "48", "height_in": "24", "kind": "cutpath", "finishing": fin}).content, filetype="pdf")[0]
+    pix = page.get_pixmap(dpi=72)
+    magenta = lambda px: px[0] > 200 and px[1] < 80 and px[2] > 200
+    assert magenta(pix.pixel(72 + 18, 72)) and "Black grommets" not in page.get_text()   # a hole's ring, 1 in from the corner; no words on a cutpath
+
+
+def test_read_finishing_holds_to_known_kinds():
+    import callas_api as c
+    assert c.read_finishing('{"fin":"velcro-hook","where":"Custom","note":"  left  edge "}') == {"fin": "velcro-hook", "where": "Custom", "note": "left edge"}
+    assert c.finishing_words(c.read_finishing('{"fin":"velcro-hook","where":"Custom","note":"left edge"}')) == "Velcro hook (rough side), custom: left edge"
+    for bad in [None, "", "x", "[]", '{"fin":"glitter"}', '{"fin":"pole","size":"big"}', '{"fin":"pole","size":"40 in"}']:
+        assert c.read_finishing(bad) is None, bad
+    assert "note" not in c.read_finishing('{"fin":"pole","where":"Top","note":"ignored"}')
+    assert len(c._grommets("Every 2 ft (standard)", 96 * 72, 48 * 72)) == 4 + 2 * 3 + 2 * 1   # corners + 3 between on top/bottom + 1 on each side
+    assert c._edges("All 4 sides") == ["top", "bottom", "left", "right"] and c._edges("Left and right") == ["left", "right"] and c._edges("Custom") == []
+
+
+def test_overlay_without_file_needs_a_size(client, tmp_path):
+    art = make_pdf(tmp_path / "art.pdf")
+    assert post(client, "/overlay", {"file": art}).status_code == 400
+    assert post(client, "/overlay", {"file": art}, {"width_in": "24", "height_in": "-1"}).status_code == 400
+    assert post(client, "/overlay", {"file": art}, {"width_in": "24", "height_in": "12", "kind": "x"}).status_code == 400
+
+
+@pytest.mark.parametrize("sku,target", [("VIN-SCRIM", "75-75-75-100"), ("UV-FENCEMESH", "75-75-75-100"), ("BACKLIT-FILM", "75-75-75-100"),
+                                        ("FAB-STRETCH", "60-50-50-100"), ("FAB-BACKLIT", "60-50-50-100"), ("FAB-BW", "60-50-50-100"), ("FAB-MESH", "60-50-50-100")])
+def test_custom_size_recipes_take_the_order_size(sku, target):
+    # each square-foot material of the store (wsdisplay-web data/custom-print.json): size and finishing come per order
+    real = Path(__file__).parent.parent / "profiles" / f"{sku}-custom.json"
+    r = json.loads(real.read_text())
+    assert r["type"] == "recipe" and r["name"] == f"{sku}-custom" and not r["check_size"] and r["preflight"] == target
+    assert r["finishing"] == "HG-Scrim-bleed" and not r["overlay"] and not r["cutpath"]
+    assert (real.parent / "HG-Scrim-bleed.json").exists()
+
+
 def test_jpeg(client, tmp_path):
     resp = post(client, "/jpeg", {"file": make_pdf(tmp_path / "a.pdf")}, {"dpi": "32"})
     assert resp.status_code == 200 and resp.content[:2] == b"\xff\xd8"

@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "note": "Which real profile to run for a base profile at each location. Location comes from the order's location (CA/PA/MX) when sent, otherwise from the production queue prefix (see queue_prefixes). Add other spellings of a location to location_aliases (UPPERCASE key). To move a location to 3pc, change its value to the -3-piece profile.",
+  "locations": [
+    "CA",
+    "PA",
+    "MX"
+  ],
+  "queue_prefixes": {
+    "CA": "CA",
+    "PA": "PA",
+    "FCP": "MX"
+  },
+  "location_aliases": {
+    "CALIFORNIA": "CA",
+    "PENNSYLVANIA": "PA",
+    "FULFILLMENT CENTER - PACIFIC": "MX"
+  },
+  "profiles": {
+    "6ft-4-multi": {
+      "CA": "6ft-4-multi-5-piece",
+      "PA": "6ft-4-multi-5-piece",
+      "MX": "6ft-4-multi-5-piece"
+    },
+    "6ft-3-multi": {
+      "CA": "6ft-3-multi-5-piece",
+      "PA": "6ft-3-multi-5-piece",
+      "MX": "6ft-3-multi-5-piece"
+    },
+    "8ft-4-multi": {
+      "CA": "8ft-4-multi-5-piece",
+      "PA": "8ft-4-multi-5-piece",
+      "MX": "8ft-4-multi-5-piece"
+    },
+    "8ft-3-multi": {
+      "CA": "8ft-3-multi-5-piece",
+      "PA": "8ft-3-multi-5-piece",
+      "MX": "8ft-3-multi-5-piece"
+    }
+  }
+}

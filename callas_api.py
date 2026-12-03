@@ -40,6 +40,12 @@ S3_BUCKET         = "quickproof-database-2"
 S3_CUTPATH_PREFIX = "Cutpaths-PDF/"
 CUTPATHS_DIR      = Path(tempfile.gettempdir()) / "ws_pdf_cache" / "cutpaths"
 
+# Location-aware profile choice (3pc/5pc by production queue), table in location_profiles.json.
+# LOCATION_PROFILES_MODE: "off" = ignore, "shadow" (default) = log what the table would pick but keep
+# the profile that was sent, "on" = use the table's pick.
+LOCATION_PROFILES_PATH = BASE_DIR / "location_profiles.json"
+LOCATION_PROFILES_MODE = os.environ.get("LOCATION_PROFILES_MODE", "shadow").strip().lower()
+
 app = FastAPI(title="callas-app API")
 
 
@@ -72,6 +78,58 @@ def _respond(path: str, workdir: str, media_type: str, headers: dict = None):
     """Stream the file back, then delete the request's temp folder."""
     return FileResponse(path, media_type=media_type, headers=headers,
                         background=BackgroundTask(shutil.rmtree, workdir, True))
+
+
+def _load_location_table() -> dict:
+    try:
+        return json.loads(LOCATION_PROFILES_PATH.read_text(encoding="utf-8"))
+    except Exception as e:
+        print(f"[LOCATION] cannot read {LOCATION_PROFILES_PATH.name}: {e}")
+        return {}
+
+
+def resolve_profile(product: str, queue: str = "", location: str = "") -> str:
+    """Pick the real profile for a location-based product from the order's location
+    (the `location` field, CA/PA/MX) or, when that is not sent, from the production queue's prefix.
+
+    `product` may be the base name (6ft-4-multi) or one of its per-location names
+    (6ft-4-multi-5-piece). Products that are not in location_profiles.json are returned unchanged.
+    In "shadow" mode the choice is only logged; the profile that was sent is still the one used."""
+    mode = LOCATION_PROFILES_MODE
+    if mode == "off":
+        return product
+    table = _load_location_table()
+    profiles = table.get("profiles") or {}
+    sent = (product or "").strip()
+    base = sent if sent in profiles else next(
+        (b for b, per in profiles.items() if sent in per.values()), None)
+    if base is None:
+        return product                       # not location-based (e.g. the 4ft multis)
+    q = (queue or "").strip()
+    raw = (location or "").strip()
+    prefixes = table.get("queue_prefixes") or {}
+    qloc = prefixes.get(q.split("_")[0].upper()) if q else None
+    if raw:
+        key = raw.upper()
+        loc = ((table.get("location_aliases") or {}).get(key)
+               or (key if key in (table.get("locations") or []) else prefixes.get(key)))
+        source = f"location={raw}"
+        if q and qloc and loc and qloc != loc:
+            print(f"[LOCATION] note: location says {loc} but queue {q} says {qloc}")
+    elif q:
+        loc, source = qloc, f"queue={q}"
+    else:
+        print(f"[LOCATION] mode={mode} no location or queue sent: sent={sent} base={base} -> unchanged")
+        return product
+    if loc is None or loc not in profiles[base]:
+        print(f"[LOCATION] mode={mode} cannot read the location from {source}: sent={sent}")
+        if mode == "on":
+            raise HTTPException(422, f"Cannot tell the location from {source}")
+        return product
+    resolved = profiles[base][loc]
+    verdict = "MATCH" if resolved == sent else ("BASE" if sent == base else "MISMATCH")
+    print(f"[LOCATION] mode={mode} {source} loc={loc} sent={sent} table={resolved} {verdict}")
+    return resolved if mode == "on" else product
 
 
 def find_recipe(product: str) -> dict | None:
@@ -109,8 +167,10 @@ def health():
 
 @app.post("/preflight", dependencies=[Depends(require_api_key)])
 def preflight(file: UploadFile = File(...), product: str = Form(...),
-              width_in: float | None = Form(None), height_in: float | None = Form(None)):
+              width_in: float | None = Form(None), height_in: float | None = Form(None),
+              queue: str = Form(""), location: str = Form("")):
     """Recipe preflight colour fixes + page-size check (pdftoolbox preflight KFPX)."""
+    product = resolve_profile(product, queue, location)
     workdir = tempfile.mkdtemp(prefix="callas_")
     src = _save_upload(file, workdir, "in.pdf")
     out = os.path.join(workdir, "out.pdf")
@@ -227,8 +287,9 @@ def jpeg(file: UploadFile = File(...), dpi: int = Form(72)):
 
 @app.post("/finish", dependencies=[Depends(require_api_key)])
 def finish(file: UploadFile = File(...), product: str = Form(...),
-           order_name: str = Form("")):
+           order_name: str = Form(""), queue: str = Form(""), location: str = Form("")):
     """Recipe finishing → production PDF (pdftoolbox finishing KFPX)."""
+    product = resolve_profile(product, queue, location)
     recipe = find_recipe(product)
     if recipe is None:
         raise HTTPException(404, f"No callas-app recipe for product '{product}'")

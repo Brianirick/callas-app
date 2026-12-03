@@ -16,7 +16,7 @@ the resulting file. /preflight also returns the report in the
 X-Preflight-Report header, shaped like pdftoolbox's finish.json.
 """
 
-import hmac, json, os, shutil, sys, tempfile
+import hmac, json, os, re, shutil, sys, tempfile
 from pathlib import Path
 
 # ws_pdf_tools prints "→" etc.; on Windows a redirected stdout is cp1252 and would
@@ -27,9 +27,10 @@ for _stream in (sys.stdout, sys.stderr):
 import boto3
 import fitz
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
 
+import proof3d
 import ws_pdf_tools as ws
 
 BASE_DIR     = Path(__file__).parent
@@ -156,8 +157,10 @@ def _fetch_cutpath(name: str) -> None:
         boto3.client("s3").download_file(S3_BUCKET, S3_CUTPATH_PREFIX + name,
                                          str(CUTPATHS_DIR / name))
     except Exception as e:
-        # run_recipe logs "cutpath not found" and continues, same as the Streamlit app
+        # run_recipe would carry on and return a production file with no cutpath; fail instead
+        # so quickproof-api falls back to pdftoolbox
         print(f"[S3 fetch error] {S3_CUTPATH_PREFIX + name}: {e}")
+        raise HTTPException(502, f"Cutpath '{name}' could not be fetched from S3")
 
 
 @app.get("/health")
@@ -260,15 +263,140 @@ def spot_to_cmyk(file: UploadFile = File(...)):
     return _respond(out, workdir, "application/pdf")
 
 
+CUT_SAFE_IN = 2.0   # safe margin of the cut-to-size template (the site's TEMPO engine: safeMarginX/Y 2.0", no bleed)
+
+
+FINISH_LABELS = {
+    "pole": "Pole pocket", "hem": "Hem", "cut": "Cut to size", "seg": "SEG strip",
+    "grommet-black": "Black grommets", "grommet-brass": "Brass grommets", "grommet-nickel": "Nickel grommets",
+    "velcro-hook": "Velcro hook (rough side)", "velcro-loop": "Velcro loop (soft side)", "velcro-both": "Velcro hook and loop",
+}
+
+
+def read_finishing(raw: str | None) -> dict | None:
+    """The finishing of a custom-size line (QuickProof Proof.Finishing, from the sync app): {fin, size, where, note}.
+    Held again to the known kinds and plain words; None when it is not such a finishing."""
+    try:
+        d = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    if not isinstance(d, dict) or d.get("fin") not in FINISH_LABELS:
+        return None
+    out = {"fin": d["fin"]}
+    size = str(d.get("size") or "")
+    if size:
+        try:
+            out["size_in"] = float(size.replace("in", "").strip())
+        except ValueError:
+            return None
+        if not 0 < out["size_in"] <= 10:
+            return None
+    where = str(d.get("where") or "")[:60]
+    if where:
+        out["where"] = where
+    note = " ".join(str(d.get("note") or "").split())[:300]
+    if note and where.lower().startswith("custom"):
+        out["note"] = note
+    return out
+
+
+def finishing_words(f: dict) -> str:
+    """The finishing in words for the proof: "Pole pocket 2.5 in, top and bottom", "Black grommets, custom: 3 on top"."""
+    words = FINISH_LABELS[f["fin"]]
+    if "size_in" in f:
+        words += f" {f['size_in']:g} in"
+    if f.get("where"):
+        words += ", " + f["where"].lower()
+    if f.get("note"):
+        words += ": " + f["note"]
+    return words
+
+
+def _edges(where: str) -> list:
+    """The edges a "where" names (Top, Bottom, Top and bottom, Left and right, All 4 sides); Custom names none."""
+    t = (where or "").lower()
+    if "all 4" in t:
+        return ["top", "bottom", "left", "right"]
+    return [e for e in ("top", "bottom", "left", "right") if re.search(rf"\b{e}\b", t)]
+
+
+def _grommets(where: str, w: float, h: float) -> list:
+    """Grommet centres (points), 1 in from the edges: the 4 corners; plus the middles of top and bottom; or every 2 ft."""
+    g = 72.0
+    pts = [(g, g), (w - g, g), (g, h - g), (w - g, h - g)]
+    t = (where or "").lower()
+    if "middle" in t:
+        pts += [(w / 2, g), (w / 2, h - g)]
+    elif "2 ft" in t:
+        nx, ny = max(1, round(w / 72 / 24)), max(1, round(h / 72 / 24))
+        pts += [(g + (w - 2 * g) * i / nx, y) for i in range(1, nx) for y in (g, h - g)]
+        pts += [(x, g + (h - 2 * g) * i / ny) for i in range(1, ny) for x in (g, w - g)]
+    elif t.startswith("custom"):
+        return []                                                   # placed by hand from the note
+    return pts
+
+
+def cut_to_size_template(path: str, width_in: float, height_in: float, kind: str, finishing: dict | None = None) -> str:
+    """Draw the template of a custom cut-to-size piece, W x H inches, no bleed.
+    overlay = the customer's proof: the cut line, the 2" safe area dashed, the finishing drawn (pocket folds, hem
+              stitching, grommets, Velcro strips at the edges chosen) and the size and finishing in words.
+    cutpath = the cut line, and the grommet holes."""
+    w, h = width_in * 72, height_in * 72
+    doc = fitz.open()
+    page = doc.new_page(width=w, height=h)
+    cut = fitz.Rect(0, 0, w, h)
+    page.draw_rect(cut, color=(1, 0, 1), width=2)                      # magenta cut line on the trim
+    f = finishing or {}
+    fin = f.get("fin", "")
+    if fin.startswith("grommet"):
+        for x, y in _grommets(f.get("where", ""), w, h):
+            page.draw_circle((x, y), 18, color=(1, 0, 1), width=1.5)   # a 1/2 in hole
+    if kind == "overlay":
+        m = CUT_SAFE_IN * 72
+        safe = fitz.Rect(m, m, w - m, h - m)
+        if safe.width > 36 and safe.height > 36:                     # ponytail: no safe line on pieces under 5" a side
+            page.draw_rect(safe, color=(0, 0.6, 1), width=1.5, dashes="[12 8] 0")
+        green = (0, 0.55, 0.25)
+        if fin == "pole" or fin.startswith("velcro"):
+            # a pocket: its fold, size in from the edge (ponytail: drawn on the art; the art is not enlarged for it);
+            # Velcro: a 2 in strip along the edge
+            d = (f.get("size_in") or 2) * 72 if fin == "pole" else 2 * 72
+            for e in _edges(f.get("where", "")):
+                band = {"top": fitz.Rect(0, 0, w, d), "bottom": fitz.Rect(0, h - d, w, h),
+                        "left": fitz.Rect(0, 0, d, h), "right": fitz.Rect(w - d, 0, w, h)}[e]
+                page.draw_rect(band, color=green, width=1.5, dashes="[6 6] 0",
+                               fill=green if fin != "pole" else None, fill_opacity=0.15)
+        elif fin == "hem" or fin.startswith("grommet"):
+            s = (f.get("size_in") or 0.25) * 72
+            page.draw_rect(fitz.Rect(s, s, w - s, h - s), color=green, width=1, dashes="[4 4] 0")   # the stitching
+        size = max(8, min(24, w / 60))
+        label = f"Cut to size {width_in:g} x {height_in:g} in. Keep text inside the dashed line."
+        lines = [label] + ([finishing_words(f)] if fin else [])
+        for i, text in enumerate(reversed(lines)):
+            page.insert_text((10, h - 10 - i * size * 1.3), text, fontsize=size, color=(1, 0, 1))
+    doc.save(path)
+    doc.close()
+    return path
+
+
 @app.post("/overlay", dependencies=[Depends(require_api_key)])
-def overlay(file: UploadFile = File(...), overlay: UploadFile = File(...),
-            placement: str = Form("Center")):
-    """Stamp an overlay or cutpath PDF on the art (pdftoolbox --overlay)."""
+def overlay(file: UploadFile = File(...), overlay: UploadFile | None = File(None),
+            placement: str = Form("Center"), width_in: float | None = Form(None),
+            height_in: float | None = Form(None), kind: str = Form("overlay"), finishing: str | None = Form(None)):
+    """Stamp an overlay or cutpath PDF on the art (pdftoolbox --overlay). With no overlay file,
+    width_in + height_in draw the cut-to-size template of that size (kind overlay|cutpath)."""
     if placement not in ("Center", "TopCenter"):
         raise HTTPException(400, "placement must be Center or TopCenter")
+    if overlay is None:
+        if kind not in ("overlay", "cutpath"):
+            raise HTTPException(400, "kind must be overlay or cutpath")
+        if not (width_in and height_in and 0 < width_in <= 1200 and 0 < height_in <= 1200):
+            raise HTTPException(400, "an overlay file, or width_in and height_in (inches, up to 1200), is needed")
     workdir = tempfile.mkdtemp(prefix="callas_")
     src = _save_upload(file, workdir, "in.pdf")
-    ov  = _save_upload(overlay, workdir, "overlay.pdf")
+    ov  = (_save_upload(overlay, workdir, "overlay.pdf") if overlay is not None
+           else cut_to_size_template(os.path.join(workdir, "overlay.pdf"), width_in, height_in, kind,
+                                     read_finishing(finishing)))
     out = os.path.join(workdir, "out.pdf")
     ws.stamp_overlay(src, out, ov, opacity=1.0, placement=placement)
     return _respond(out, workdir, "application/pdf")
@@ -293,9 +421,6 @@ def finish(file: UploadFile = File(...), product: str = Form(...),
     recipe = find_recipe(product)
     if recipe is None:
         raise HTTPException(404, f"No callas-app recipe for product '{product}'")
-    workdir = tempfile.mkdtemp(prefix="callas_")
-    src = _save_upload(file, workdir, "in.pdf")
-
     # Art is already preflighted, overlaid and cut by earlier calls; run finishing only
     recipe = dict(recipe, preflight="", overlay="", cutpath="", check_size={})
     lbl = recipe.get("labels") or (recipe["finishing"] if isinstance(recipe.get("finishing"), dict)
@@ -309,8 +434,41 @@ def finish(file: UploadFile = File(...), product: str = Form(...),
     _fetch_cutpath(recipe.get("impose_cutpath"))
     _fetch_cutpath(recipe.get("finishing_cutpath"))
 
+    workdir = tempfile.mkdtemp(prefix="callas_")
+    src = _save_upload(file, workdir, "in.pdf")
     result = ws.run_recipe(src, recipe, profiles_dir=str(PROFILES_DIR),
                            cutpaths_dir=str(CUTPATHS_DIR))
     out = os.path.join(workdir, "out.pdf")
     shutil.copy2(result["finished_pdf"], out)
     return _respond(out, workdir, "application/pdf")
+
+
+@app.post("/model3d", dependencies=[Depends(require_api_key)])
+def model3d(file: UploadFile = File(...), product: str = Form(...), format: str = Form("html")):
+    """3D proof of the art: `html` = interactive viewer page, `glb` = textured model.
+    204 when the product has no 3D mesh. Tent pages map to sides: Front, Right, Back, Left;
+    flags use page 1."""
+    if format not in ("html", "glb"):
+        raise HTTPException(400, "format must be html or glb")
+    recipe = find_recipe(product) or {}
+    mesh = recipe.get("mesh") or ""
+    if not proof3d.has_mesh(mesh):
+        return Response(status_code=204)
+    workdir = tempfile.mkdtemp(prefix="callas_")
+    try:
+        src = _save_upload(file, workdir, "in.pdf")
+        jpegs = []
+        with fitz.open(src) as doc:
+            # export_jpeg returns page 1 only when pdftocairo is installed, so render page by page
+            for i in range(min(len(doc), 4 if mesh.startswith("tent") else 1)):
+                one = os.path.join(workdir, f"p{i}.pdf")
+                with fitz.open() as single:
+                    single.insert_pdf(doc, from_page=i, to_page=i)
+                    single.save(one)
+                jpegs.append(ws.export_jpeg(one, os.path.join(workdir, f"p{i}.jpg"))[0])
+        if format == "glb":
+            return Response(proof3d.build_glb(mesh, jpegs), media_type="model/gltf-binary")
+        return Response(proof3d.build_viewer_html(mesh, jpegs, recipe.get("name") or product),
+                        media_type="text/html")
+    finally:
+        shutil.rmtree(workdir, True)

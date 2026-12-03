@@ -186,6 +186,70 @@ def test_overlay_rejects_bad_placement(client, tmp_path):
     assert post(client, "/overlay", {"file": art, "overlay": art}, {"placement": "Left"}).status_code == 400
 
 
+@pytest.mark.parametrize("kind", ["overlay", "cutpath"])
+def test_overlay_cut_to_size_template(client, tmp_path, kind):
+    art = make_pdf(tmp_path / "art.pdf", 24, 12, color=(1, 1, 1))
+    resp = post(client, "/overlay", {"file": art}, {"width_in": "24", "height_in": "12", "kind": kind})
+    assert resp.status_code == 200
+    page = fitz.open(stream=resp.content, filetype="pdf")[0]
+    assert (round(page.rect.width), round(page.rect.height)) == (24 * 72, 12 * 72)
+    pix = page.get_pixmap(dpi=72)
+    magenta = lambda px: px[0] > 200 and px[1] < 80 and px[2] > 200
+    assert magenta(pix.pixel(pix.width // 2, 0))                          # the cut line on the trim
+    assert not magenta(pix.pixel(pix.width // 2, pix.height // 2))
+    assert ("Cut to size 24 x 12 in" in page.get_text()) == (kind == "overlay")
+
+
+def test_overlay_draws_and_names_the_finishing(client, tmp_path):
+    art = make_pdf(tmp_path / "art.pdf", 96, 48, color=(1, 1, 1))
+    fin = json.dumps({"fin": "pole", "size": "2.5 in", "where": "Top and bottom"})
+    page = fitz.open(stream=post(client, "/overlay", {"file": art},
+                                 {"width_in": "96", "height_in": "48", "finishing": fin}).content, filetype="pdf")[0]
+    assert "Pole pocket 2.5 in, top and bottom" in page.get_text()
+    pix = page.get_pixmap(dpi=72)
+    green = lambda px: px[1] > px[0] + 40 and px[1] > px[2] + 40
+    assert green(pix.pixel(pix.width // 3, int(2.5 * 72)))                 # the top pocket's fold, 2.5 in down
+
+
+def test_overlay_grommets_on_the_cutpath(client, tmp_path):
+    art = make_pdf(tmp_path / "art.pdf", 48, 24, color=(1, 1, 1))
+    fin = json.dumps({"fin": "grommet-black", "where": "4 corners"})
+    page = fitz.open(stream=post(client, "/overlay", {"file": art},
+                                 {"width_in": "48", "height_in": "24", "kind": "cutpath", "finishing": fin}).content, filetype="pdf")[0]
+    pix = page.get_pixmap(dpi=72)
+    magenta = lambda px: px[0] > 200 and px[1] < 80 and px[2] > 200
+    assert magenta(pix.pixel(72 + 18, 72)) and "Black grommets" not in page.get_text()   # a hole's ring, 1 in from the corner; no words on a cutpath
+
+
+def test_read_finishing_holds_to_known_kinds():
+    import callas_api as c
+    assert c.read_finishing('{"fin":"velcro-hook","where":"Custom","note":"  left  edge "}') == {"fin": "velcro-hook", "where": "Custom", "note": "left edge"}
+    assert c.finishing_words(c.read_finishing('{"fin":"velcro-hook","where":"Custom","note":"left edge"}')) == "Velcro hook (rough side), custom: left edge"
+    for bad in [None, "", "x", "[]", '{"fin":"glitter"}', '{"fin":"pole","size":"big"}', '{"fin":"pole","size":"40 in"}']:
+        assert c.read_finishing(bad) is None, bad
+    assert "note" not in c.read_finishing('{"fin":"pole","where":"Top","note":"ignored"}')
+    assert len(c._grommets("Every 2 ft (standard)", 96 * 72, 48 * 72)) == 4 + 2 * 3 + 2 * 1   # corners + 3 between on top/bottom + 1 on each side
+    assert c._edges("All 4 sides") == ["top", "bottom", "left", "right"] and c._edges("Left and right") == ["left", "right"] and c._edges("Custom") == []
+
+
+def test_overlay_without_file_needs_a_size(client, tmp_path):
+    art = make_pdf(tmp_path / "art.pdf")
+    assert post(client, "/overlay", {"file": art}).status_code == 400
+    assert post(client, "/overlay", {"file": art}, {"width_in": "24", "height_in": "-1"}).status_code == 400
+    assert post(client, "/overlay", {"file": art}, {"width_in": "24", "height_in": "12", "kind": "x"}).status_code == 400
+
+
+@pytest.mark.parametrize("sku,target", [("VIN-SCRIM", "75-75-75-100"), ("UV-FENCEMESH", "75-75-75-100"), ("BACKLIT-FILM", "75-75-75-100"),
+                                        ("FAB-STRETCH", "60-50-50-100"), ("FAB-BACKLIT", "60-50-50-100"), ("FAB-BW", "60-50-50-100"), ("FAB-MESH", "60-50-50-100")])
+def test_custom_size_recipes_take_the_order_size(sku, target):
+    # each square-foot material of the store (wsdisplay-web data/custom-print.json): size and finishing come per order
+    real = Path(__file__).parent.parent / "profiles" / f"{sku}-custom.json"
+    r = json.loads(real.read_text())
+    assert r["type"] == "recipe" and r["name"] == f"{sku}-custom" and not r["check_size"] and r["preflight"] == target
+    assert r["finishing"] == "HG-Scrim-bleed" and not r["overlay"] and not r["cutpath"]
+    assert (real.parent / "HG-Scrim-bleed.json").exists()
+
+
 def test_jpeg(client, tmp_path):
     resp = post(client, "/jpeg", {"file": make_pdf(tmp_path / "a.pdf")}, {"dpi": "32"})
     assert resp.status_code == 200 and resp.content[:2] == b"\xff\xd8"
@@ -203,3 +267,116 @@ def test_finish_without_finishing_returns_art(client, tmp_path):
 
 def test_finish_unknown_product_404(client, tmp_path):
     assert post(client, "/finish", {"file": make_pdf(tmp_path / "a.pdf")}, {"product": "nope"}).status_code == 404
+
+
+@pytest.fixture
+def client3d(client):
+    import callas_api
+    for name, mesh in (("throw", "throw-6ft-3"), ("tent", "tent-10ft"), ("flag", "flag14-single"),
+                       ("escape", "../secrets")):
+        (callas_api.PROFILES_DIR / f"{name}.json").write_text(
+            json.dumps({"type": "recipe", "name": name, "mesh": mesh}))
+    return client
+
+
+def glb_json(data):
+    import struct
+    magic, version, total, n, kind = struct.unpack_from("<4sIIII", data)
+    assert (magic, version, total, kind) == (b"glTF", 2, len(data), 0x4E4F534A)
+    g, blob = json.loads(data[20:20 + n]), data[28 + n:]
+    assert g["buffers"][0]["byteLength"] == len(blob)
+    for v in g["bufferViews"]:
+        assert v["byteOffset"] % 4 == 0 and v["byteOffset"] + v["byteLength"] <= len(blob)
+    assert all(a["bufferView"] < len(g["bufferViews"]) for a in g["accessors"])
+    return g, blob
+
+
+def center_pixel(g, blob, material):
+    import io
+    from PIL import Image
+    m = next(x for x in g["materials"] if x["name"] == material)
+    v = g["bufferViews"][g["images"][m["pbrMetallicRoughness"]["baseColorTexture"]["index"]]["bufferView"]]
+    im = Image.open(io.BytesIO(blob[v["byteOffset"]:v["byteOffset"] + v["byteLength"]]))
+    return tuple(c > 128 for c in im.getpixel((im.width // 2, im.height // 2)))
+
+
+def test_model3d_every_mesh_builds(tmp_path):
+    import proof3d
+    from PIL import Image
+    jpg = tmp_path / "a.jpg"
+    Image.new("RGB", (1260, 870), (255, 0, 0)).save(jpg)
+    for mesh in proof3d.MESH_INFO:
+        assert proof3d.has_mesh(mesh), mesh
+        glb_json(proof3d.build_glb(mesh, [str(jpg)]))
+
+
+def test_model3d_glb_carries_art(client3d, tmp_path):
+    resp = post(client3d, "/model3d", {"file": make_pdf(tmp_path / "a.pdf", 126.5, 62.25)},
+                {"product": "throw", "format": "glb"})
+    assert resp.status_code == 200
+    assert center_pixel(*glb_json(resp.content), "art") == (True, False, False)
+
+
+def test_model3d_tent_pages_map_to_sides(client3d, tmp_path):
+    doc = fitz.open()
+    for c in [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0)]:   # Front, Right, Back, Left
+        p = doc.new_page(width=126 * 72, height=87.031 * 72)
+        p.draw_rect(p.rect, color=c, fill=c)
+    doc.save(str(tmp_path / "t.pdf"))
+    g, blob = glb_json(post(client3d, "/model3d", {"file": tmp_path / "t.pdf"},
+                            {"product": "tent", "format": "glb"}).content)
+    assert {s: center_pixel(g, blob, s) for s in ("front", "right", "back", "left")} == {
+        "front": (True, False, False), "right": (False, True, False),
+        "back": (False, False, True), "left": (True, True, False)}
+    frame = next(m for m in g["meshes"] if m["name"] == "frame")
+    assert g["materials"][frame["primitives"][0]["material"]]["name"] == "frame"
+
+
+def test_model3d_flag_front_is_art_back_is_washed_out(client3d, tmp_path):
+    resp = post(client3d, "/model3d", {"file": make_pdf(tmp_path / "f.pdf", 30, 160)},
+                {"product": "flag", "format": "glb"})
+    g, blob = glb_json(resp.content)
+    assert center_pixel(g, blob, "front") == (True, False, False)
+    assert center_pixel(g, blob, "back") == (True, True, True)    # red blended 55% toward white
+    pole = next(m for m in g["meshes"] if m["name"] == "pole")
+    assert g["materials"][pole["primitives"][0]["material"]]["name"] == "frame"
+
+
+@pytest.mark.parametrize("product", ["throw", "tent", "flag"])
+def test_model3d_html(client3d, tmp_path, product):
+    resp = post(client3d, "/model3d", {"file": make_pdf(tmp_path / "a.pdf", 126, 87.031)}, {"product": product})
+    assert resp.status_code == 200 and resp.headers["content-type"].startswith("text/html")
+    for token in ("__GLB__", "__JPG__", "__SIDES__", "__PNAME__", "__DIMS__", "__MESH__"):
+        assert token not in resp.text
+
+
+def test_model3d_label_is_escaped(tmp_path):
+    import proof3d
+    from PIL import Image
+    jpg = tmp_path / "a.jpg"
+    Image.new("RGB", (100, 50)).save(jpg)
+    page = proof3d.build_viewer_html("throw-6ft-3", [str(jpg)], '"</script><img src=x>')
+    assert "<img src=x>" not in page and "&quot;&lt;/script&gt;" in page
+
+
+@pytest.mark.parametrize("product", ["no-finish", "unknown", "escape"])
+def test_model3d_without_mesh_is_204(client3d, tmp_path, product):
+    assert post(client3d, "/model3d", {"file": make_pdf(tmp_path / "a.pdf")}, {"product": product}).status_code == 204
+
+
+def test_model3d_bad_format_and_key(client3d, tmp_path):
+    pdf = make_pdf(tmp_path / "a.pdf")
+    assert post(client3d, "/model3d", {"file": pdf}, {"product": "throw", "format": "obj"}).status_code == 400
+    assert post(client3d, "/model3d", {"file": pdf}, {"product": "throw"}, key="wrong").status_code == 401
+
+
+def test_finish_missing_cutpath_is_error_not_a_file_without_it(client, tmp_path, monkeypatch):
+    import callas_api
+    (callas_api.PROFILES_DIR / "cut.json").write_text(
+        json.dumps({"type": "recipe", "name": "cut", "impose_cutpath": "missing-CP.pdf"}))
+    monkeypatch.setattr(callas_api, "CUTPATHS_DIR", tmp_path / "cutpaths")
+
+    def no_s3(*a, **k):
+        raise RuntimeError("Unable to locate credentials")
+    monkeypatch.setattr(callas_api.boto3, "client", no_s3)
+    assert post(client, "/finish", {"file": make_pdf(tmp_path / "a.pdf")}, {"product": "cut"}).status_code == 502

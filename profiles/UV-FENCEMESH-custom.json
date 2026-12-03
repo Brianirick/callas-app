@@ -1,0 +1,10 @@
+{
+  "type": "recipe",
+  "name": "UV-FENCEMESH-custom",
+  "description": "Fence mesh, custom size (Shopify). Size and finishing come per order (QuickProof width_in/height_in, finishing); the overlay/cutpath template is drawn for them by /overlay. Finishing as the scrim banners: outline fonts, 1\" bleed, 2pt CropBox stroke as the cut line.",
+  "preflight": "75-75-75-100",
+  "check_size": {},
+  "finishing": "HG-Scrim-bleed",
+  "overlay": null,
+  "cutpath": null
+}

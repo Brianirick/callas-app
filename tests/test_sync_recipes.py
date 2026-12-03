@@ -1,6 +1,6 @@
 """Tests for sync_recipes.py.  Run:  python -m pytest tests -q"""
 
-import json, sys
+import json, sys, urllib.parse
 from pathlib import Path
 
 import pytest
@@ -143,6 +143,67 @@ def test_github_file_with_crlf_is_not_mistaken_for_a_server_edit(tmp_path, gh):
     r = gh.run(root)
     assert r["kept_local_edit"] == [] and r["updated"] == ["crlf.json"]
     assert (root / "crlf.json").read_bytes() == gh.files["crlf.json"]
+
+
+def run_tables(gh, root, check=False):
+    return s.sync(root, check=check, only=s.TABLE_FILES, state_file=s.TABLE_STATE_FILE,
+                  fetch_commit=lambda: gh.commit,
+                  fetch_tree=lambda c: {k: s.blob_sha(v) for k, v in gh.files.items()},
+                  fetch_file=lambda c, rel: gh.downloads.append(rel) or gh.files[rel])
+
+
+@pytest.fixture
+def repo():
+    # Whole repo as GitHub lists it with prefix "": the table, code, and profiles/
+    return FakeGitHub({"location_profiles.json": b'{"version":1}', "callas_api.py": b"code",
+                       "profiles/a.json": b'{"name":"a"}'})
+
+
+def test_tables_sync_takes_only_the_table(tmp_path, repo):
+    (tmp_path / "callas_api.py").write_bytes(b"server code")
+    (tmp_path / "profiles").mkdir()
+    r = run_tables(repo, tmp_path)
+    assert r["added"] == ["location_profiles.json"] and r["only_here"] == []
+    assert (tmp_path / "location_profiles.json").read_bytes() == b'{"version":1}'
+    assert (tmp_path / "callas_api.py").read_bytes() == b"server code"
+    assert not (tmp_path / "profiles" / "a.json").exists()
+    assert not list(tmp_path.glob("*.bak-*"))         # nothing there to back up
+    assert (tmp_path / s.TABLE_STATE_FILE).exists() and not (tmp_path / s.STATE_FILE).exists()
+
+
+def test_tables_first_run_backs_up_only_the_table(tmp_path, repo):
+    (tmp_path / "location_profiles.json").write_bytes(b"old table")
+    r = run_tables(repo, tmp_path)
+    assert r["updated"] == ["location_profiles.json"]
+    backups = list(tmp_path.glob("location_profiles.json.bak-*"))
+    assert len(backups) == 1 and backups[0].read_bytes() == b"old table"
+    assert not list(tmp_path.glob(f"{tmp_path.name}.bak-*"))
+
+
+def test_tables_change_is_pulled_and_server_edit_kept(tmp_path, repo):
+    run_tables(repo, tmp_path)
+    repo.commit, repo.files["location_profiles.json"] = "c2", b'{"version":2}'
+    assert run_tables(repo, tmp_path)["updated"] == ["location_profiles.json"]
+    (tmp_path / "location_profiles.json").write_bytes(b"edited on server")
+    repo.commit, repo.files["location_profiles.json"] = "c3", b'{"version":3}'
+    r = run_tables(repo, tmp_path)
+    assert r["kept_local_edit"] == ["location_profiles.json"]
+    assert (tmp_path / "location_profiles.json").read_bytes() == b"edited on server"
+
+
+def test_main_runs_both_syncs_from_one_commit(tmp_path, monkeypatch, repo):
+    calls = []
+    monkeypatch.setattr(s, "latest_commit", lambda: calls.append("commit") or "c1")
+    monkeypatch.setattr(s, "_tree", lambda c: [{"path": k, "type": "blob", "sha": s.blob_sha(v)}
+                                              for k, v in repo.files.items()])
+    monkeypatch.setattr(s, "_get", lambda url, accept=None: repo.files[urllib.parse.unquote(url.split("/c1/", 1)[1])])
+    monkeypatch.setattr(s, "HERE", tmp_path)
+    monkeypatch.setattr(s, "PROFILES_DIR", tmp_path / "profiles")
+    monkeypatch.setattr(sys, "argv", ["sync_recipes.py"])
+    assert s.main() == 0 and calls == ["commit"]
+    assert (tmp_path / "profiles" / "a.json").read_bytes() == b'{"name":"a"}'
+    assert (tmp_path / "location_profiles.json").read_bytes() == b'{"version":1}'
+    assert not (tmp_path / "callas_api.py").exists()
 
 
 def test_blob_sha_matches_git():

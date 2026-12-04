@@ -466,93 +466,173 @@ def jpeg(file: UploadFile = File(...), dpi: int = Form(72)):
     return _respond(paths[0], workdir, "image/jpeg")
 
 
-@app.post("/pixelcheck", dependencies=[Depends(require_api_key)])
-def pixelcheck(file: UploadFile = File(...), width_in: float = Form(0.0),
-               warn_ppi: float = Form(50.0), fail_ppi: float = Form(35.0)):
-    """Flag low-resolution / blocky artwork.
+def _pixel_analyze(raw: str, workdir: str, width_in: float, warn_ppi: float, fail_ppi: float) -> dict:
+    """Find low-resolution / blocky artwork.
 
-    PDF with placed images -> exact effective ppi per image (layered files).
-    PDF with one page-size image, or a JPG/PNG/TIFF -> tile scan for blocky pixelation
-    (flattened files); needs the document width in inches (width_in) unless the PDF
-    page size or the file's DPI tag gives it. Positions are returned in inches from top-left.
+    PDF with placed images -> exact effective ppi per image (reliable: WARN / FAIL).
+    PDF with one page-size image, or a JPG/PNG/TIFF -> tile scan for blocky pixelation.
+    That scan is only a screening tool (it can miss soft areas and flag busy textures),
+    so its findings are REVIEW, never FAIL: Graphics looks and decides.
+    Positions are inches from the top-left of the page (or image).
     """
     import pixelation_check as pc
     from PIL import Image
     Image.MAX_IMAGE_PIXELS = None
-    if warn_ppi < fail_ppi:
-        raise HTTPException(400, "warn_ppi must be >= fail_ppi")
-    workdir = tempfile.mkdtemp(prefix="callas_")
-    try:
-        raw = os.path.join(workdir, "in.bin")
-        with open(raw, "wb") as fh:
-            shutil.copyfileobj(file.file, fh)
-        with open(raw, "rb") as fh:
-            is_pdf = fh.read(5) == b"%PDF-"
+    with open(raw, "rb") as fh:
+        is_pdf = fh.read(5) == b"%PDF-"
 
-        def level(ppi):
-            return "FAIL" if ppi < fail_ppi else ("WARN" if ppi < warn_ppi else "OK")
+    def level(ppi):
+        return "FAIL" if ppi < fail_ppi else ("WARN" if ppi < warn_ppi else "OK")
 
-        findings, mode, canvas_ppi = [], "", None
-        scan_path = None
-        if is_pdf:
-            doc = fitz.open(raw)
-            page = doc[0]
-            pw, ph = page.rect.width / 72.0, page.rect.height / 72.0
-            placed = []
-            for im in page.get_images(full=True):
-                for r in page.get_image_rects(im[0]):
-                    if r.width > 0 and r.height > 0:
-                        placed.append((im[0], im[2], im[3], r))
-            big = [t for t in placed if (t[3].width * t[3].height) / (page.rect.width * page.rect.height) >= 0.9]
-            if big and len(placed) == 1:
-                xref, pxw, pxh, r = big[0]
+    findings, mode, canvas_ppi, scan_path = [], "", None, None
+    off_x = off_y = 0.0
+    if is_pdf:
+        doc = fitz.open(raw)
+        page = doc[0]
+        placed = []
+        for im in page.get_images(full=True):
+            for r in page.get_image_rects(im[0]):
+                if r.width > 0 and r.height > 0:
+                    placed.append((im[0], im[2], im[3], r))
+        big = [t for t in placed if (t[3].width * t[3].height) / (page.rect.width * page.rect.height) >= 0.9]
+        if big and len(big) == len(placed):   # everything on the page is a page-size image (duplicates / stacked layers)
+            xref, pxw, pxh, r = big[-1]
+            scan_path = os.path.join(workdir, "flat.png")
+            if len(placed) == 1:
+                # one image = the art itself: scan its own pixels
                 pm = fitz.Pixmap(doc, xref)
                 if pm.colorspace is not None and pm.colorspace.n >= 4:
                     pm = fitz.Pixmap(fitz.csRGB, pm)
-                scan_path = os.path.join(workdir, "flat.png")
-                pm.save(scan_path)
                 width_in = width_in or r.width / 72.0
-                mode = "flattened-pdf"
+                off_x, off_y = r.x0 / 72.0, r.y0 / 72.0
             else:
-                mode = "layered-pdf"
-                for xref, pxw, pxh, r in placed:
-                    w_in, h_in = r.width / 72.0, r.height / 72.0
-                    if w_in < 0.5 or h_in < 0.5:
-                        continue
-                    ppi = min(pxw / w_in, pxh / h_in)
-                    lv = level(ppi)
-                    if lv != "OK":
-                        findings.append(dict(x_in=round(r.x0 / 72.0, 2), y_in=round(r.y0 / 72.0, 2),
-                                             w_in=round(w_in, 2), h_in=round(h_in, 2),
-                                             eff_ppi=round(ppi, 1), level=lv, source="placed-image"))
-                canvas_ppi = None
+                # stacked page-size images (masks / blend modes): the visible art only exists
+                # once the page is composited, so scan a render at the image's own ppi (max 150)
+                render_dpi = int(max(50, min(150, pxw / (r.width / 72.0))))
+                pm = page.get_pixmap(dpi=render_dpi)
+                width_in = page.rect.width / 72.0
+            pm.save(scan_path)
+            mode = "flattened-pdf"
         else:
-            scan_path = raw
-            mode = "raster"
-            im = Image.open(raw)
-            if not width_in:
-                dpi = (im.info.get("dpi") or (0, 0))[0]
-                if dpi and dpi > 1:
-                    width_in = im.size[0] / float(dpi)
-        if scan_path:
-            if not width_in:
-                raise HTTPException(422, "width_in is required for flattened files without a usable DPI tag")
-            iw = Image.open(scan_path).size[0]
-            canvas_ppi = iw / width_in
-            res = pc.scan(scan_path, canvas_ppi, warn_ppi=warn_ppi, fail_ppi=fail_ppi)
-            for g in res["regions"]:
-                findings.append(dict(x_in=round(g["x"] / canvas_ppi, 2), y_in=round(g["y"] / canvas_ppi, 2),
-                                     w_in=round(g["w"] / canvas_ppi, 2), h_in=round(g["h"] / canvas_ppi, 2),
-                                     eff_ppi=g["eff_ppi"], level=g["level"], source="tile-scan"))
-        worst = "OK"
-        if any(f["level"] == "FAIL" for f in findings):
-            worst = "FAIL"
-        elif findings:
-            worst = "WARN"
-        return {"result": worst, "mode": mode,
-                "canvas_ppi": round(canvas_ppi, 1) if canvas_ppi else None,
-                "thresholds": {"warn_ppi": warn_ppi, "fail_ppi": fail_ppi},
-                "findings": findings}
+            mode = "layered-pdf"
+            for xref, pxw, pxh, r in placed:
+                w_in, h_in = r.width / 72.0, r.height / 72.0
+                if w_in < 0.5 or h_in < 0.5:
+                    continue
+                ppi = min(pxw / w_in, pxh / h_in)
+                lv = level(ppi)
+                if lv != "OK":
+                    findings.append(dict(x_in=round(r.x0 / 72.0, 2), y_in=round(r.y0 / 72.0, 2),
+                                         w_in=round(w_in, 2), h_in=round(h_in, 2),
+                                         eff_ppi=round(ppi, 1), level=lv, source="placed-image"))
+    else:
+        scan_path = raw
+        mode = "raster"
+        if not width_in:
+            dpi = (Image.open(raw).info.get("dpi") or (0, 0))[0]
+            if dpi and dpi > 1:
+                width_in = Image.open(raw).size[0] / float(dpi)
+    if scan_path:
+        if not width_in:
+            raise HTTPException(422, "width_in is required for flattened files without a usable DPI tag")
+        canvas_ppi = Image.open(scan_path).size[0] / width_in
+        res = pc.scan(scan_path, canvas_ppi, warn_ppi=warn_ppi, fail_ppi=fail_ppi)
+        for g in res["regions"]:
+            findings.append(dict(x_in=round(off_x + g["x"] / canvas_ppi, 2), y_in=round(off_y + g["y"] / canvas_ppi, 2),
+                                 w_in=round(g["w"] / canvas_ppi, 2), h_in=round(g["h"] / canvas_ppi, 2),
+                                 eff_ppi=g["eff_ppi"], level="REVIEW", source="tile-scan"))
+    worst = "OK"
+    for lv in ("FAIL", "WARN", "REVIEW"):
+        if any(f["level"] == lv for f in findings):
+            worst = lv
+            break
+    return {"result": worst, "mode": mode, "is_pdf": is_pdf,
+            "canvas_ppi": round(canvas_ppi, 1) if canvas_ppi else None,
+            "thresholds": {"warn_ppi": warn_ppi, "fail_ppi": fail_ppi},
+            "findings": findings}
+
+
+def _pixel_input(file: UploadFile, warn_ppi: float, fail_ppi: float):
+    if warn_ppi < fail_ppi:
+        raise HTTPException(400, "warn_ppi must be >= fail_ppi")
+    workdir = tempfile.mkdtemp(prefix="callas_")
+    raw = os.path.join(workdir, "in.bin")
+    with open(raw, "wb") as fh:
+        shutil.copyfileobj(file.file, fh)
+    return workdir, raw
+
+
+@app.post("/pixelcheck", dependencies=[Depends(require_api_key)])
+def pixelcheck(file: UploadFile = File(...), width_in: float = Form(0.0),
+               warn_ppi: float = Form(50.0), fail_ppi: float = Form(35.0)):
+    """Low-res / pixelation check. result: OK | REVIEW | WARN | FAIL (see _pixel_analyze)."""
+    workdir, raw = _pixel_input(file, warn_ppi, fail_ppi)
+    try:
+        out = _pixel_analyze(raw, workdir, width_in, warn_ppi, fail_ppi)
+        out.pop("is_pdf", None)
+        return out
+    finally:
+        shutil.rmtree(workdir, True)
+
+
+@app.post("/pixelcrops", dependencies=[Depends(require_api_key)])
+def pixelcrops(file: UploadFile = File(...), width_in: float = Form(0.0),
+               warn_ppi: float = Form(50.0), fail_ppi: float = Form(35.0),
+               dpi: int = Form(100), crop_in: float = Form(8.0), max_crops: int = Form(12)):
+    """Zip of actual-size crops (pic1.jpg, pic2.jpg ...) of every flagged area + report.json.
+
+    Same job as scrubbing the art at 100% in Photoshop and cropping the problem spots.
+    """
+    import io, zipfile
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None
+    if not 20 <= dpi <= 300 or not 1 <= max_crops <= 40 or not 1 <= crop_in <= 30:
+        raise HTTPException(400, "dpi 20..300, max_crops 1..40, crop_in 1..30")
+    workdir, raw = _pixel_input(file, warn_ppi, fail_ppi)
+    try:
+        info = _pixel_analyze(raw, workdir, width_in, warn_ppi, fail_ppi)
+        order = {"FAIL": 0, "WARN": 1, "REVIEW": 2}
+        picks = sorted(info["findings"], key=lambda f: (order[f["level"]], -f["w_in"] * f["h_in"]))[:max_crops]
+        if info["is_pdf"]:
+            page = fitz.open(raw)[0]
+            pw, ph = page.rect.width / 72.0, page.rect.height / 72.0
+        else:
+            img = Image.open(raw).convert("RGB")
+            pw, ph = img.size[0] / info["canvas_ppi"], img.size[1] / info["canvas_ppi"]
+        buf = io.BytesIO()
+        report = []
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for n, f in enumerate(picks, 1):
+                # crop window centred on the visible part of the finding
+                x0, y0 = max(f["x_in"], 0.0), max(f["y_in"], 0.0)
+                x1, y1 = min(f["x_in"] + f["w_in"], pw), min(f["y_in"] + f["h_in"], ph)
+                if x1 <= x0 or y1 <= y0:
+                    continue
+                cw, ch = min(x1 - x0, crop_in), min(y1 - y0, crop_in)
+                cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+                bx0 = min(max(cx - cw / 2, 0.0), pw - cw)
+                by0 = min(max(cy - ch / 2, 0.0), ph - ch)
+                if info["is_pdf"]:
+                    clip = fitz.Rect(bx0 * 72, by0 * 72, (bx0 + cw) * 72, (by0 + ch) * 72)
+                    pm = page.get_pixmap(dpi=dpi, clip=clip)
+                    if pm.colorspace is not None and pm.colorspace.n != 3:
+                        pm = fitz.Pixmap(fitz.csRGB, pm)
+                    crop = Image.frombytes("RGB", (pm.width, pm.height), pm.samples)
+                else:
+                    cp = info["canvas_ppi"]
+                    crop = img.crop((int(bx0 * cp), int(by0 * cp), int((bx0 + cw) * cp), int((by0 + ch) * cp)))
+                jb = io.BytesIO()
+                crop.save(jb, "JPEG", quality=92)
+                name = f"pic{n}.jpg"
+                z.writestr(name, jb.getvalue())
+                report.append(dict(file=name, x_in=round(bx0, 2), y_in=round(by0, 2),
+                                   w_in=round(cw, 2), h_in=round(ch, 2), eff_ppi=f["eff_ppi"],
+                                   level=f["level"], source=f["source"]))
+            z.writestr("report.json", json.dumps(dict(result=info["result"], mode=info["mode"],
+                                                      crops=report), indent=2))
+        return Response(buf.getvalue(), media_type="application/zip",
+                        headers={"Content-Disposition": 'attachment; filename="pixelation-crops.zip"',
+                                 "X-Pixel-Result": info["result"]})
     finally:
         shutil.rmtree(workdir, True)
 

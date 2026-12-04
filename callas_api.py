@@ -353,13 +353,14 @@ def _grommets(where: str, w: float, h: float) -> list:
 
 
 GROMMET_HEM_IN = 1.0     # the hem a grommet is set in, added on every edge (Brian's 10 x 2 ft file: 1 in all round)
-POCKET_FOLD_IN = 0.5    # Kerwin, Dec 4 2026: a pocket loses about 0.5 in in the fold (4.5 in of material = a 4 in pocket laid flat)
+VELCRO_BLEED_IN = 1.0    # Orlando, Dec 5 2026: 1 in bleed at a Velcro edge
+POCKET_FOLD_IN = 0.5   # Kerwin, Dec 4 2026: a pocket loses about 0.5 in in the fold (4.5 in of material = a 4 in pocket laid flat)
 
 
 def allowances(finishing: dict | None) -> dict:
     """Material added past the cut size on each edge, inches (Brian and Kerwin, Dec 4 2026): no bleed; a hem adds its size
-    on every edge; grommets their 1 in hem on every edge; a pole pocket its size + 0.5 in at each pocket edge; Velcro and
-    cut to size add nothing."""
+    on every edge; grommets their 1 in hem on every edge; a pole pocket its size + 0.5 in at each pocket edge; Velcro 1 in
+    at each Velcro edge (Dec 5); cut to size adds nothing."""
     f = finishing or {}
     fin, out = f.get("fin", ""), {"top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0}
     if fin == "hem":
@@ -370,13 +371,18 @@ def allowances(finishing: dict | None) -> dict:
     elif fin == "pole":
         for e in _edges(f.get("where", "")):
             out[e] = (f.get("size_in") or 2) + POCKET_FOLD_IN
+    elif fin.startswith("velcro"):
+        # Orlando via Kerwin, Dec 5 2026: 1 in bleed to sew the Velcro on, at each Velcro edge.
+        # ponytail: "Custom" names no edge, so it gets all 4: spare material is trimmed, missing material cannot be added
+        for e in _edges(f.get("where", "")) or list(out):
+            out[e] = VELCRO_BLEED_IN
     return out
 
 
 def production_file(src: str, path: str, width_in: float, height_in: float, finishing: dict | None = None) -> str:
     """The production PDF of a custom-size piece, laid out as Brian's files are: the art at the cut size (TrimBox), the page
     grown by the allowances (a hem's size, a pocket's size + 0.5 in) with a magenta line on the page edge (the material's
-    cut), and grommet marks: 1/8 in circles, 1 pt dark outline, at the grommets' centres. ponytail: the allowance is left
+    cut), and grommet marks: 1/8 in circles, 1 pt black stroke, cyan fill (as PreFlow), at the grommets' centres. ponytail: the allowance is left
     white (Brian's 10 x 2 ft file has its margin white); the art is not stretched into it."""
     a = allowances(finishing)
     w, h = width_in * 72, height_in * 72
@@ -389,9 +395,9 @@ def production_file(src: str, path: str, width_in: float, height_in: float, fini
     page.set_trimbox(trim)
     f = finishing or {}
     if f.get("fin", "").startswith("grommet"):
-        dark = (0.137, 0.122, 0.125)
+        # Brian/Kerwin, Dec 5 2026: as PreFlow draws them, a black stroke with a cyan fill, so a mark shows on any background
         for x, y in _grommets(f.get("where", ""), w, h):
-            page.draw_circle((trim.x0 + x, trim.y0 + y), 4.5, color=dark, width=1)
+            page.draw_circle((trim.x0 + x, trim.y0 + y), 4.5, color=(0, 0, 0), fill=(0, 0.682, 0.937), width=1)
     page.draw_rect(page.rect, color=(0.926, 0, 0.548), width=1)
     doc.save(path)
     doc.close()

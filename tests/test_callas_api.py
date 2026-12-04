@@ -410,6 +410,8 @@ def test_finish_custom_grommets_match_brians_10x2(client, tmp_path):
     assert len(centres) == 12
     assert {x for x, _ in centres} == {1.75, 25.45, 49.15, 72.85, 96.55, 120.25} and {y for _, y in centres} == {1.75, 24.25}   # Brian’s, measured
     assert all(abs(d["rect"].width - 9) < 0.5 for d in marks)                                    # 1/8 in circles
+    # Dec 5: as PreFlow, a black stroke with a cyan fill, so a mark shows on black art too
+    assert all(d["color"] == (0, 0, 0) and d["fill"][0] < 0.1 and d["fill"][2] > 0.9 for d in marks)
 
 
 def test_finish_custom_hem_adds_its_size_on_every_edge(client, tmp_path):
@@ -427,10 +429,18 @@ def test_finish_custom_pocket_adds_size_and_the_fold(client, tmp_path):
     assert round(page.trimbox.x0 / 72, 3) == 4.5
 
 
-def test_finish_custom_velcro_and_cut_add_nothing(client, tmp_path):
-    for fin in ({"fin": "velcro-both", "where": "All 4 sides"}, {"fin": "cut"}, None):
+def test_finish_custom_cut_adds_nothing(client, tmp_path):
+    for fin in ({"fin": "cut"}, None):
         page = _finish_custom(client, tmp_path, 30, 40, fin)
         assert (round(page.rect.width / 72, 3), round(page.rect.height / 72, 3)) == (30, 40)
+
+
+def test_finish_custom_velcro_adds_1in_at_its_edges(client, tmp_path):   # Orlando, Dec 5 2026
+    for where, size, x0, y0 in (("All 4 sides", (32, 42), 1, 1), ("Top", (30, 41), 0, 1),
+                                ("Left and right", (32, 40), 1, 0), ("Custom", (32, 42), 1, 1)):
+        page = _finish_custom(client, tmp_path, 30, 40, {"fin": "velcro-hook", "where": where})
+        assert (round(page.rect.width / 72, 3), round(page.rect.height / 72, 3)) == size, where
+        assert (round(page.trimbox.x0 / 72, 3), round(page.trimbox.y0 / 72, 3)) == (x0, y0), where
 
 
 def test_finish_custom_size_is_held(client, tmp_path):

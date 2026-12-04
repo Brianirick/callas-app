@@ -16,7 +16,7 @@ the resulting file. /preflight also returns the report in the
 X-Preflight-Report header, shaped like pdftoolbox's finish.json.
 """
 
-import hmac, json, os, re, shutil, sys, tempfile
+import hmac, json, math, os, re, shutil, sys, tempfile
 from pathlib import Path
 
 # ws_pdf_tools prints "→" etc.; on Windows a redirected stdout is cp1252 and would
@@ -320,20 +320,73 @@ def _edges(where: str) -> list:
     return [e for e in ("top", "bottom", "left", "right") if re.search(rf"\b{e}\b", t)]
 
 
+GROMMET_IN = 0.75        # Brian's production files (Scrim-10x2 hem + grommet, Dec 4 2026): a grommet's centre 0.75 in in from the cut
+GROMMET_GAP_IN = 24.0    # and at most 24 in apart along an edge (10 x 2 ft: 6 along each long edge, 12 in all)
+
+
 def _grommets(where: str, w: float, h: float) -> list:
-    """Grommet centres (points), 1 in from the edges: the 4 corners; plus the middles of top and bottom; or every 2 ft."""
-    g = 72.0
+    """Grommet centres (points, on a W x H pt piece), 0.75 in in from the edges: the 4 corners; plus the middles of top and
+    bottom (6); or every 2 ft, evenly spaced at most 24 in apart (the store counts the same: assets/ws-sqft.js chargeOf)."""
+    g = GROMMET_IN * 72
     pts = [(g, g), (w - g, g), (g, h - g), (w - g, h - g)]
     t = (where or "").lower()
-    if "middle" in t:
+    if "middle" in t or "(6)" in t:
         pts += [(w / 2, g), (w / 2, h - g)]
     elif "2 ft" in t:
-        nx, ny = max(1, round(w / 72 / 24)), max(1, round(h / 72 / 24))
+        gaps = lambda x: max(1, math.ceil((x - 2 * g) / (GROMMET_GAP_IN * 72) - 1e-9))
+        nx, ny = gaps(w), gaps(h)
         pts += [(g + (w - 2 * g) * i / nx, y) for i in range(1, nx) for y in (g, h - g)]
         pts += [(x, g + (h - 2 * g) * i / ny) for i in range(1, ny) for x in (g, w - g)]
     elif t.startswith("custom"):
         return []                                                   # placed by hand from the note
     return pts
+
+
+GROMMET_HEM_IN = 1.0     # the hem a grommet is set in, added on every edge (Brian's 10 x 2 ft file: 1 in all round)
+POCKET_FOLD_IN = 0.5    # Kerwin, Dec 4 2026: a pocket loses about 0.5 in in the fold (4.5 in of material = a 4 in pocket laid flat)
+
+
+def allowances(finishing: dict | None) -> dict:
+    """Material added past the cut size on each edge, inches (Brian and Kerwin, Dec 4 2026): no bleed; a hem adds its size
+    on every edge; grommets their 1 in hem on every edge; a pole pocket its size + 0.5 in at each pocket edge; Velcro and
+    cut to size add nothing."""
+    f = finishing or {}
+    fin, out = f.get("fin", ""), {"top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0}
+    if fin == "hem":
+        out = {e: f.get("size_in") or 0.25 for e in out}
+    elif fin.startswith("grommet"):
+        # grommets are set in a hemmed edge: Brian's Scrim-10x2 hem + grommet file is 122 x 26 in for a 120 x 24 piece
+        out = {e: GROMMET_HEM_IN for e in out}
+    elif fin == "pole":
+        for e in _edges(f.get("where", "")):
+            out[e] = (f.get("size_in") or 2) + POCKET_FOLD_IN
+    return out
+
+
+def production_file(src: str, path: str, width_in: float, height_in: float, finishing: dict | None = None) -> str:
+    """The production PDF of a custom-size piece, laid out as Brian's files are: the art at the cut size (TrimBox), the page
+    grown by the allowances (a hem's size, a pocket's size + 0.5 in) with a magenta line on the page edge (the material's
+    cut), and grommet marks: 1/8 in circles, 1 pt dark outline, at the grommets' centres. ponytail: the allowance is left
+    white (Brian's 10 x 2 ft file has its margin white); the art is not stretched into it."""
+    a = allowances(finishing)
+    w, h = width_in * 72, height_in * 72
+    W, H = w + (a["left"] + a["right"]) * 72, h + (a["top"] + a["bottom"]) * 72
+    trim = fitz.Rect(a["left"] * 72, a["top"] * 72, a["left"] * 72 + w, a["top"] * 72 + h)
+    art = fitz.open(src)
+    doc = fitz.open()
+    page = doc.new_page(width=W, height=H)
+    page.show_pdf_page(trim, art, 0, keep_proportion=False)
+    page.set_trimbox(trim)
+    f = finishing or {}
+    if f.get("fin", "").startswith("grommet"):
+        dark = (0.137, 0.122, 0.125)
+        for x, y in _grommets(f.get("where", ""), w, h):
+            page.draw_circle((trim.x0 + x, trim.y0 + y), 4.5, color=dark, width=1)
+    page.draw_rect(page.rect, color=(0.926, 0, 0.548), width=1)
+    doc.save(path)
+    doc.close()
+    art.close()
+    return path
 
 
 def cut_to_size_template(path: str, width_in: float, height_in: float, kind: str, finishing: dict | None = None) -> str:
@@ -506,8 +559,17 @@ def pixelcheck(file: UploadFile = File(...), width_in: float = Form(0.0),
 
 @app.post("/finish", dependencies=[Depends(require_api_key)])
 def finish(file: UploadFile = File(...), product: str = Form(...),
-           order_name: str = Form(""), queue: str = Form(""), location: str = Form("")):
-    """Recipe finishing → production PDF (pdftoolbox finishing KFPX)."""
+           order_name: str = Form(""), queue: str = Form(""), location: str = Form(""),
+           width_in: float | None = Form(None), height_in: float | None = Form(None), finishing: str | None = Form(None)):
+    """Recipe finishing → production PDF (pdftoolbox finishing KFPX). A custom-size piece (width_in + height_in, a
+    <SKU>-custom product) gets its production file drawn from its size and finishing instead (production_file)."""
+    if width_in is not None or height_in is not None:
+        if not (width_in and height_in and 0 < width_in <= 1200 and 0 < height_in <= 1200):
+            raise HTTPException(400, "width_in and height_in are inches, up to 1200")
+        workdir = tempfile.mkdtemp(prefix="callas_")
+        src = _save_upload(file, workdir, "in.pdf")
+        out = production_file(src, os.path.join(workdir, "out.pdf"), width_in, height_in, read_finishing(finishing))
+        return _respond(out, workdir, "application/pdf")
     product = resolve_profile(product, queue, location)
     recipe = find_recipe(product)
     if recipe is None:

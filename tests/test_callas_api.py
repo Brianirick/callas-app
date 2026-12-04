@@ -218,7 +218,7 @@ def test_overlay_grommets_on_the_cutpath(client, tmp_path):
                                  {"width_in": "48", "height_in": "24", "kind": "cutpath", "finishing": fin}).content, filetype="pdf")[0]
     pix = page.get_pixmap(dpi=72)
     magenta = lambda px: px[0] > 200 and px[1] < 80 and px[2] > 200
-    assert magenta(pix.pixel(72 + 18, 72)) and "Black grommets" not in page.get_text()   # a hole's ring, 1 in from the corner; no words on a cutpath
+    assert magenta(pix.pixel(54 + 18, 54)) and "Black grommets" not in page.get_text()   # a hole's ring, 0.75 in from the corner; no words on a cutpath
 
 
 def test_read_finishing_holds_to_known_kinds():
@@ -380,3 +380,52 @@ def test_finish_missing_cutpath_is_error_not_a_file_without_it(client, tmp_path,
         raise RuntimeError("Unable to locate credentials")
     monkeypatch.setattr(callas_api.boto3, "client", no_s3)
     assert post(client, "/finish", {"file": make_pdf(tmp_path / "a.pdf")}, {"product": "cut"}).status_code == 502
+
+
+# The production file of a custom-size piece (Brian and Kerwin, Dec 4 2026): no bleed; a hem adds its size on every edge;
+# a pole pocket adds its size + 0.5 in at each pocket edge; grommet marks 0.75 in in, at most 24 in apart (Brian's 10 x 2 ft: 12)
+def _finish_custom(client, tmp_path, w, h, fin):
+    art = make_pdf(tmp_path / "art.pdf", w, h, color=(0, 0.6, 0.9))
+    data = {"product": "VIN-SCRIM-custom", "width_in": str(w), "height_in": str(h)}
+    if fin:
+        data["finishing"] = json.dumps(fin)
+    r = post(client, "/finish", {"file": art}, data)
+    assert r.status_code == 200, r.text
+    return fitz.open(stream=r.content, filetype="pdf")[0]
+
+
+def test_finish_custom_grommets_match_brians_10x2(client, tmp_path):
+    page = _finish_custom(client, tmp_path, 120, 24, {"fin": "grommet-brass", "where": "Every 2 ft (standard)"})
+    assert (round(page.rect.width / 72, 3), round(page.rect.height / 72, 3)) == (122, 26)        # set in a 1 in hem, as Brian’s file
+    marks = [d for d in page.get_drawings() if d["rect"].width < 12 and d["rect"].height < 12]
+    centres = sorted((round((d["rect"].x0 + d["rect"].x1) / 144, 2), round((d["rect"].y0 + d["rect"].y1) / 144, 2)) for d in marks)
+    assert len(centres) == 12
+    assert {x for x, _ in centres} == {1.75, 25.45, 49.15, 72.85, 96.55, 120.25} and {y for _, y in centres} == {1.75, 24.25}   # Brian’s, measured
+    assert all(abs(d["rect"].width - 9) < 0.5 for d in marks)                                    # 1/8 in circles
+
+
+def test_finish_custom_hem_adds_its_size_on_every_edge(client, tmp_path):
+    page = _finish_custom(client, tmp_path, 48, 96, {"fin": "hem", "size": "0.5 in"})
+    assert (round(page.rect.width / 72, 3), round(page.rect.height / 72, 3)) == (49, 97)
+    tb = page.trimbox
+    assert (round(tb.x0 / 72, 3), round(tb.y0 / 72, 3), round(tb.width / 72, 3), round(tb.height / 72, 3)) == (0.5, 0.5, 48, 96)
+
+
+def test_finish_custom_pocket_adds_size_and_the_fold(client, tmp_path):
+    page = _finish_custom(client, tmp_path, 48, 96, {"fin": "pole", "size": "3 in", "where": "Top and bottom"})
+    assert (round(page.rect.width / 72, 3), round(page.rect.height / 72, 3)) == (48, 103)          # 96 + 3.5 + 3.5
+    page = _finish_custom(client, tmp_path, 48, 96, {"fin": "pole", "size": "4 in", "where": "Left and right"})
+    assert (round(page.rect.width / 72, 3), round(page.rect.height / 72, 3)) == (57, 96)           # 48 + 4.5 + 4.5
+    assert round(page.trimbox.x0 / 72, 3) == 4.5
+
+
+def test_finish_custom_velcro_and_cut_add_nothing(client, tmp_path):
+    for fin in ({"fin": "velcro-both", "where": "All 4 sides"}, {"fin": "cut"}, None):
+        page = _finish_custom(client, tmp_path, 30, 40, fin)
+        assert (round(page.rect.width / 72, 3), round(page.rect.height / 72, 3)) == (30, 40)
+
+
+def test_finish_custom_size_is_held(client, tmp_path):
+    art = make_pdf(tmp_path / "art.pdf")
+    for data in ({"width_in": "48"}, {"width_in": "0", "height_in": "10"}, {"width_in": "2000", "height_in": "10"}):
+        assert post(client, "/finish", {"file": art}, dict(data, product="VIN-SCRIM-custom")).status_code == 400

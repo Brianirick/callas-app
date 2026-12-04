@@ -269,6 +269,14 @@ def test_finish_unknown_product_404(client, tmp_path):
     assert post(client, "/finish", {"file": make_pdf(tmp_path / "a.pdf")}, {"product": "nope"}).status_code == 404
 
 
+def test_recipe_check(client):
+    h = {"X-Api-Key": KEY}
+    r = client.get("/recipe", params={"product": "Banner-10x8", "location": "California"}, headers=h)
+    assert r.status_code == 200 and r.json() == {"product": "Banner-10x8"}
+    assert client.get("/recipe", params={"product": "nope"}, headers=h).status_code == 404
+    assert client.get("/recipe", params={"product": "banner-10x8"}, headers={"X-Api-Key": "bad"}).status_code == 401
+
+
 @pytest.fixture
 def client3d(client):
     import callas_api

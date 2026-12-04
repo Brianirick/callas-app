@@ -168,6 +168,16 @@ def health():
     return {"ok": True}
 
 
+@app.get("/recipe", dependencies=[Depends(require_api_key)])
+def recipe(product: str, location: str = ""):
+    """Is there a recipe for this product (at this location)? quickproof-api asks before a proof:
+    404 = run the whole proof on pdftoolbox instead."""
+    name = resolve_profile(product, "", location)
+    if find_recipe(name) is None:
+        raise HTTPException(404, f"No callas-app recipe for product '{name}'")
+    return {"product": name}
+
+
 @app.post("/preflight", dependencies=[Depends(require_api_key)])
 def preflight(file: UploadFile = File(...), product: str = Form(...),
               width_in: float | None = Form(None), height_in: float | None = Form(None),

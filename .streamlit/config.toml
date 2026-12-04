@@ -1,5 +1,6 @@
 [server]
 fileWatcherType = "none"
+enableStaticServing = true
 
 [theme]
 base = "dark"

@@ -59,7 +59,7 @@ st.set_page_config(page_title="PreFlow", page_icon="🟣", layout="wide")
 #   #5351f3 action violet · #a47bff accent text · radius: buttons/inputs 24px, cards 16px
 st.markdown("""
 <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&display=swap');
 
     html, body, .stApp { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif; }
     .stApp p, .stApp label, .stApp button, .stApp input, .stApp textarea, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
@@ -223,6 +223,174 @@ st.markdown("""
     .stTabs [data-baseweb="tab-border"]    { display: none !important; }
     .stTabs [data-baseweb="tab-panel"] { padding-top: 1.2rem !important; }
 
+
+    /* Page width like the mockup */
+    .main .block-container { max-width: 1200px; margin: 0 auto; padding-top: 1rem; }
+
+    /* Floating nav pill: wordmark + page buttons in one graphite pill */
+    .st-key-nav { max-width: 760px; margin: 0 auto; background: #191919; border-radius: 99px; padding: 6px 12px;
+        box-shadow: 0 10px 24px rgba(83,81,243,0.30); }
+    .st-key-nav [data-testid="stHorizontalBlock"] { gap: 4px; align-items: center; }
+    .st-key-nav .stButton>button {
+        background-color: transparent !important; border: none !important; box-shadow: none !important;
+        border-radius: 99px; color: #ffffff !important; font-size: 0.8rem; padding: 0.4rem 0.9rem; width: 100%;
+    }
+    .st-key-nav .stButton>button p { color: #ffffff !important; }
+    .st-key-nav .stButton>button:hover { background-color: #3d3d3d !important; transform: none; }
+    .st-key-nav .stButton>button[kind="primary"] { background-color: #ffffff !important; }
+    .st-key-nav .stButton>button[kind="primary"] p { color: #000000 !important; }
+    .st-key-nav .stButton>button[kind="primary"]:hover { background-color: #e6e6e6 !important; }
+
+    /* Hero headline */
+    .pf-hero { padding: 2.6rem 0 0.4rem 0; animation: pf-rise .7s cubic-bezier(.2,.7,.2,1) both; }
+    .pf-kicker { font-size: 12px; color: #9e9e9e; line-height: 1.2; margin-bottom: 14px; }
+    .pf-hero h1 { margin: 0; font-size: 48px; font-weight: 600; line-height: 1.1; letter-spacing: -1.44px; max-width: 820px; color: #fff; text-wrap: balance; }
+    .pf-hero h1 .pf-key { color: #a47bff; }
+    .pf-sub { margin: 18px 0 0 0; font-size: 16px; line-height: 1.4; color: #cccccc; max-width: 600px; }
+    @media (max-width: 700px) { .pf-hero h1 { font-size: 34px; letter-spacing: -1px; } }
+
+    /* Section cards: put <span class="pf-card-row"></span> right before a st.columns() row to turn its columns into cards */
+    [data-testid="stElementContainer"]:has(.pf-card-row) { display: none; }
+    [data-testid="stElementContainer"]:has(.pf-card-row) + [data-testid="stHorizontalBlock"] { gap: 24px; margin-top: 1.5rem; align-items: stretch; }
+    [data-testid="stElementContainer"]:has(.pf-card-row) + [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+        background: #191919; border-radius: 16px; padding: 24px; box-sizing: border-box;
+        animation: pf-rise .7s cubic-bezier(.2,.7,.2,1) both;
+        transition: transform .35s cubic-bezier(.2,.7,.2,1), box-shadow .35s ease;
+    }
+    [data-testid="stElementContainer"]:has(.pf-card-row) + [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:hover {
+        transform: translateY(-3px); box-shadow: 0 10px 20px rgba(83,81,243,0.22);
+    }
+
+    [data-testid="stElementContainer"]:has(.pf-card-row) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] { gap: 24px; margin-top: 1.5rem; align-items: stretch; }
+    [data-testid="stElementContainer"]:has(.pf-card-row) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+        background: #191919; border-radius: 16px; padding: 24px; box-sizing: border-box;
+        animation: pf-rise .7s cubic-bezier(.2,.7,.2,1) both;
+        transition: transform .35s cubic-bezier(.2,.7,.2,1), box-shadow .35s ease;
+    }
+    [data-testid="stElementContainer"]:has(.pf-card-row) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:hover {
+        transform: translateY(-3px); box-shadow: 0 10px 20px rgba(83,81,243,0.22);
+    }
+
+
+    /* Keyed bordered containers become graphite cards */
+    [class*="st-key-card-"] { background: #191919 !important; border: none !important; border-radius: 16px; padding: 24px !important; margin-top: 1.5rem; }
+    [class*="st-key-card-"] [data-baseweb="input"], [class*="st-key-card-"] [data-baseweb="select"] > div, [class*="st-key-card-"] [data-baseweb="textarea"] { background-color: #000 !important; }
+
+
+    /* Neon green pop accent: main actions only (violet stays for headlines, labels, glow) */
+    .stButton>button[kind="primary"], [data-testid="stFileUploaderDropzone"] button, .stDownloadButton>button[kind="primary"] {
+        background-color: #39ff14 !important; border-color: #39ff14 !important; color: #000 !important;
+    }
+    .stButton>button[kind="primary"] p, [data-testid="stFileUploaderDropzone"] button *, .stDownloadButton>button[kind="primary"] p { color: #000 !important; }
+    .stButton>button[kind="primary"]:hover, [data-testid="stFileUploaderDropzone"] button:hover {
+        background-color: #7dff5e !important; border-color: #7dff5e !important; box-shadow: 0 0 0 6px rgba(57,255,20,0.18) !important;
+    }
+    .stTabs [aria-selected="true"] { background-color: #39ff14 !important; border-color: #39ff14 !important; color: #000 !important; box-shadow: 0 0 0 5px rgba(57,255,20,0.16) !important; }
+    .stTabs [aria-selected="true"] p { color: #000 !important; }
+    /* nav pill keeps white active state */
+    .st-key-nav .stButton>button[kind="primary"] { background-color: #ffffff !important; border-color: #ffffff !important; box-shadow: none !important; }
+    .st-key-nav .stButton>button[kind="primary"] p { color: #000 !important; }
+    .st-key-nav .stButton>button[kind="primary"]:hover { background-color: #e6e6e6 !important; box-shadow: none !important; }
+
+
+    /* Neon green glow on cards and boxes */
+    [data-testid="stElementContainer"]:has(.pf-card-row) + [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+    [data-testid="stElementContainer"]:has(.pf-card-row) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+    [class*="st-key-card-"] {
+        box-shadow: 0 0 0 1px rgba(57,255,20,0.55), 0 0 36px rgba(57,255,20,0.22), inset 0 1px 0 rgba(57,255,20,0.7) !important;
+    }
+    [data-testid="stElementContainer"]:has(.pf-card-row) + [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:hover,
+    [data-testid="stElementContainer"]:has(.pf-card-row) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:hover,
+    [class*="st-key-card-"]:hover {
+        box-shadow: 0 0 0 1px rgba(57,255,20,0.9), 0 0 56px rgba(57,255,20,0.38), inset 0 1px 0 rgba(57,255,20,0.9) !important;
+    }
+    .stFileUploader { border-color: rgba(57,255,20,0.55) !important; }
+    .stFileUploader:hover { border-color: #39ff14 !important; background-color: rgba(57,255,20,0.06) !important; }
+    .info-box { border-color: rgba(57,255,20,0.45) !important; box-shadow: 0 0 22px rgba(57,255,20,0.10); }
+
+
+    /* Profile description + details */
+    .info-box.pf-desc { border-left: 4px solid #39ff14 !important; font-size: 1.02rem; font-weight: 500; line-height: 1.4; letter-spacing: -0.2px; }
+    .pf-desc-k { font-size: 0.62rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: #39ff14; margin-bottom: 6px; }
+    .pf-details { background: #000; border-radius: 14px; padding: 6px 14px; margin: 6px 0 10px 0; border: 1px solid rgba(57,255,20,0.25); }
+    .pf-row { display: flex; gap: 12px; align-items: baseline; padding: 9px 0; border-bottom: 1px solid #292929; }
+    .pf-row:last-child { border-bottom: none; }
+    .pf-row-k { flex: 0 0 104px; font-size: 0.66rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: #a47bff; }
+    .pf-row-v { font-family: ui-monospace, 'SF Mono', Consolas, monospace; font-size: 0.8rem; color: #f2f2f2; word-break: break-all; }
+    .pf-pill { display: inline-block; background: rgba(57,255,20,0.12); color: #39ff14; border: 1px solid rgba(57,255,20,0.5); border-radius: 99px; padding: 2px 12px; font-size: 0.72rem; font-weight: 600; margin: 2px 0 8px 0; }
+
+
+    /* Alive background: slow drifting aurora + breathing nav glow */
+    .stApp::after {
+        content: ""; position: fixed; inset: -25%; z-index: 0; pointer-events: none;
+        background:
+            radial-gradient(circle at 18% 28%, rgba(124,58,237,0.30), transparent 38%),
+            radial-gradient(circle at 82% 18%, rgba(57,255,20,0.11), transparent 32%),
+            radial-gradient(circle at 62% 88%, rgba(83,81,243,0.26), transparent 40%),
+            radial-gradient(circle at 30% 80%, rgba(57,255,20,0.07), transparent 30%);
+        filter: blur(48px); animation: pf-drift 26s ease-in-out infinite alternate;
+    }
+    [data-testid="stMain"], [data-testid="stSidebar"] { position: relative; z-index: 1; }
+    [data-testid="stAppViewContainer"], [data-testid="stMain"], [data-testid="stHeader"] { background: transparent !important; }
+    @keyframes pf-drift {
+        0%   { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+        50%  { transform: translate3d(3%, -4%, 0) scale(1.08) rotate(6deg); }
+        100% { transform: translate3d(-4%, 3%, 0) scale(1.14) rotate(-5deg); }
+    }
+    .st-key-nav { animation: pf-nav-breathe 5s ease-in-out infinite; }
+    @keyframes pf-nav-breathe {
+        0%, 100% { box-shadow: 0 10px 24px rgba(83,81,243,0.28); }
+        50%      { box-shadow: 0 12px 44px rgba(124,58,237,0.60), 0 0 22px rgba(57,255,20,0.16); }
+    }
+    @media (prefers-reduced-motion: reduce) { .stApp::before, .stApp::after, .st-key-nav { animation: none !important; } }
+
+
+    /* ===== Futuristic type + results ===== */
+    .stButton>button, .stDownloadButton>button, [data-testid="stFileUploaderDropzone"] button {
+        font-family: 'Orbitron', 'Inter', sans-serif !important; text-transform: uppercase; letter-spacing: 0.09em;
+        font-size: 0.7rem !important; font-weight: 600 !important;
+    }
+    .stButton>button p, .stDownloadButton>button p { font-family: 'Orbitron', 'Inter', sans-serif !important; font-size: 0.7rem !important; font-weight: 600 !important; letter-spacing: 0.09em; text-transform: uppercase; }
+    .st-key-nav .stButton>button, .st-key-nav .stButton>button p { font-size: 0.6rem !important; letter-spacing: 0.06em; }
+    .stButton>button[kind="primary"]:not(.x), [data-testid="stFileUploaderDropzone"] button { text-shadow: none; box-shadow: 0 0 18px rgba(57,255,20,0.35); }
+    .st-key-nav .stButton>button[kind="primary"] { box-shadow: 0 0 16px rgba(255,255,255,0.25) !important; }
+    .pf-kicker, .pf-desc-k, .pf-row-k, .pf-pill { font-family: 'Orbitron', 'Inter', sans-serif; }
+    .pf-hero h1 { font-family: 'Inter', sans-serif; }
+
+    /* Expanders = result panels with a neon status rail */
+    [data-testid="stExpander"] { border: 1px solid rgba(57,255,20,0.22) !important; border-left: 4px solid #39ff14 !important; box-shadow: 0 0 18px rgba(57,255,20,0.06); transition: box-shadow .3s ease, border-color .3s ease; }
+    [data-testid="stExpander"]:hover { box-shadow: 0 0 28px rgba(57,255,20,0.22) !important; border-color: rgba(57,255,20,0.6) !important; }
+    [data-testid="stExpander"] summary p, [data-testid="stExpander"] summary span { font-family: 'Orbitron', 'Inter', sans-serif !important; font-size: 0.74rem !important; letter-spacing: 0.07em; font-weight: 600; text-transform: uppercase; }
+    [data-testid="stExpanderDetails"] { background-color: #000 !important; border-top: 1px solid rgba(57,255,20,0.18); }
+    [data-testid="stStatus"], [data-testid="stStatusWidget"] { border: 1px solid rgba(57,255,20,0.3) !important; border-radius: 16px !important; background: #0b0b0b !important; box-shadow: 0 0 22px rgba(57,255,20,0.10); }
+
+    /* Metrics (Page Info etc.) = HUD readouts */
+    [data-testid="metric-container"], [data-testid="stMetric"] { background: #000; border: 1px solid rgba(164,123,255,0.35); border-radius: 14px; padding: 14px 18px; }
+    [data-testid="stMetricValue"] { font-family: 'Orbitron', 'Inter', sans-serif !important; font-weight: 700 !important; color: #39ff14 !important; text-shadow: 0 0 14px rgba(57,255,20,0.55); letter-spacing: 0.02em; }
+    [data-testid="stMetricValue"] * { color: #39ff14 !important; }
+    [data-testid="stMetricLabel"] p { font-family: 'Orbitron', 'Inter', sans-serif !important; font-size: 0.62rem !important; text-transform: uppercase; letter-spacing: 0.12em; color: #a47bff !important; }
+
+    /* Result / issue / warn boxes: neon rail + glow */
+    .result-box, .issue-box, .warn-box { border-left-width: 4px !important; font-weight: 500; }
+    .result-box { border-color: #39ff14 !important; background: rgba(57,255,20,0.08) !important; box-shadow: 0 0 24px rgba(57,255,20,0.14); }
+    .issue-box  { border-color: #ff3b5c !important; background: rgba(255,59,92,0.10) !important; box-shadow: 0 0 24px rgba(255,59,92,0.16); }
+    .warn-box   { border-color: #ffb020 !important; background: rgba(255,176,32,0.09) !important; box-shadow: 0 0 24px rgba(255,176,32,0.14); }
+    [data-testid="stAlert"] { border-radius: 14px !important; border-left: 4px solid currentColor !important; }
+
+    /* Ghosted car in the top-left of every page */
+    [data-testid="stElementContainer"]:has(.pf-bgcar) { height: 0 !important; min-height: 0 !important; margin: 0 !important; overflow: visible; }
+    .pf-bgcar { position: fixed; left: -3vw; top: -9vh; width: min(900px, 62vw); opacity: 0.36; z-index: -1; pointer-events: none; animation: pf-hover 7s ease-in-out infinite;
+        -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent 78%), linear-gradient(to right, #000 55%, transparent 100%); -webkit-mask-composite: source-in;
+        mask-image: linear-gradient(to bottom, #000 30%, transparent 78%), linear-gradient(to right, #000 55%, transparent 100%); mask-composite: intersect; }
+    [data-testid="stSidebar"] { background-color: #070707 !important; }
+    .pf-bgcar img { width: 100%; height: auto; display: block; user-select: none; }
+    @media (max-width: 900px) { .pf-bgcar { display: none; } }
+    @media (prefers-reduced-motion: reduce) { .pf-bgcar { animation: none !important; } }
+    @keyframes pf-hover { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+    @keyframes pf-underglow { 0%,100% { opacity: .55; transform: scaleX(.92); } 50% { opacity: 1; transform: scaleX(1.05); } }
+    @keyframes pf-streak { to { stroke-dashoffset: -62; } }
+    @media (prefers-reduced-motion: reduce) { .pf-car, .pf-glow, .pf-speed line { animation: none !important; } }
+
     /* Gentle entrance for new cards and results */
     [data-testid="metric-container"], [data-testid="stExpander"], .step-card,
     .result-box, .issue-box, .warn-box, .info-box, .stFileUploader {
@@ -238,24 +406,21 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# ── Header ─────────────────────────────────────────────────────────────────────
-st.markdown("""
-<div style="display:flex; align-items:center; gap:1.1rem; padding:0.5rem 0 1.2rem 0;
-            border-bottom:1px solid rgba(255,255,255,0.08); margin-bottom:1.5rem;">
-    <div style="background:#5351f3; width:56px; height:56px; border-radius:16px;
-                display:flex; align-items:center; justify-content:center; font-size:1.05rem; font-weight:700;
-                color:white; letter-spacing:-0.03em; flex-shrink:0;
-                box-shadow:0 0 0 6px rgba(83,81,243,0.18), 0 10px 20px rgba(83,81,243,0.30);">PF</div>
-    <div>
-        <div style="font-size:1.7rem; font-weight:600; color:#fff; letter-spacing:-0.03em; line-height:1.1;">PreFlow</div>
-        <div style="font-size:0.72rem; color:#a47bff; letter-spacing:0.08em; text-transform:uppercase; font-weight:500; margin-top:3px;">
-            Prepress &nbsp;·&nbsp; Workflow &nbsp;·&nbsp; System
-        </div>
-    </div>
-</div>
-""", unsafe_allow_html=True)
+# ── Hero (per-page headline, like the mockups) ─────────────────────────────────
+def _hero(kicker: str, lead: str, accent: str, tail: str, sub: str):
+    st.markdown(
+        f'<div class="pf-hero"><div class="pf-kicker">{kicker}</div>'
+        f'<h1>{lead} <em class="pf-key" style="font-style:normal">{accent}</em>{tail}</h1><p class="pf-sub">{sub}</p></div>',
+        unsafe_allow_html=True)
 
 
+def _bg_car():
+    """Ghosted car fixed to the top-left of every page (embedded WebP, no static serving needed)."""
+    try:
+        from delorean_bg import DELOREAN_WEBP_B64
+    except Exception:
+        return
+    st.markdown(f'<div class="pf-bgcar"><img src="data:image/webp;base64,{DELOREAN_WEBP_B64}" alt="" draggable="false"></div>', unsafe_allow_html=True)
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -774,26 +939,34 @@ with st.sidebar:
 if "page" not in st.session_state:
     st.session_state.page = "run"
 
-nav1, nav2, nav3, nav4, nav_space = st.columns([1.7, 1.8, 2.0, 2.2, 2.3])
 _cur = st.session_state.page
-with nav1:
-    if st.button("▶  Run Profile", use_container_width=True, type="primary" if _cur=="run" else "secondary"):
-        st.session_state.page = "run"
-        st.rerun()
-with nav2:
-    if st.button("🔧  Build Profile", use_container_width=True, type="primary" if _cur=="build" else "secondary"):
-        st.session_state.page = "build"
-        st.rerun()
-with nav3:
-    if st.button("📋  Preflight Check", use_container_width=True, type="primary" if _cur=="preflight" else "secondary"):
-        st.session_state.page = "preflight"
-        st.rerun()
-with nav4:
-    if st.button("🔍  Pixelation Check", use_container_width=True, type="primary" if _cur=="pixelation" else "secondary"):
-        st.session_state.page = "pixelation"
-        st.rerun()
+try:
+    _nav_box = st.container(key="nav")
+except TypeError:            # older Streamlit without container keys: plain container, no pill
+    _nav_box = st.container()
+with _nav_box:
+    nav0, nav1, nav2, nav3, nav4 = st.columns([1.0, 1.35, 1.35, 1.5, 1.6])
+    with nav0:
+        st.markdown('<div style="font-size:0.85rem;font-weight:700;letter-spacing:-0.3px;padding:0 0 0 0.9rem;margin-top:-0.45rem;line-height:2.4;">PreFlow</div>', unsafe_allow_html=True)
+    with nav1:
+        if st.button("▶  Run Profile", use_container_width=True, type="primary" if _cur=="run" else "secondary"):
+            st.session_state.page = "run"
+            st.rerun()
+    with nav2:
+        if st.button("🔧  Build Profile", use_container_width=True, type="primary" if _cur=="build" else "secondary"):
+            st.session_state.page = "build"
+            st.rerun()
+    with nav3:
+        if st.button("📋  Preflight Check", use_container_width=True, type="primary" if _cur=="preflight" else "secondary"):
+            st.session_state.page = "preflight"
+            st.rerun()
+    with nav4:
+        if st.button("🔍  Pixelation Check", use_container_width=True, type="primary" if _cur=="pixelation" else "secondary"):
+            st.session_state.page = "pixelation"
+            st.rerun()
 
-st.markdown('<div style="border-bottom:2px solid rgba(139,92,255,0.4); margin:0.6rem 0 1.2rem 0;"></div>', unsafe_allow_html=True)
+_bg_car()
+
 
 page = st.session_state.page
 
@@ -801,11 +974,14 @@ page = st.session_state.page
 # PAGE: RUN PROFILE
 # ══════════════════════════════════════════════════════════════════════════════
 if page == "run":
+    _hero("WS Display · Production workflow", "Get every file", "press-ready", " before it reaches the floor.",
+          "Pick a profile, drop the customer's art, and PreFlow proofs, finishes and flags what needs a human look.")
     all_profiles = load_all_profiles()
 
     if not all_profiles:
         st.info("No profiles found in the profiles/ folder. Use the **Build Profile** tab to create one.")
     else:
+        st.markdown('<span class="pf-card-row"></span>', unsafe_allow_html=True)
         left, right = st.columns([1, 2])
 
         with left:
@@ -817,7 +993,7 @@ if page == "run":
             desc = profile_data.get("description", "")
             cat  = profile_data.get("category", "")
             if desc:
-                st.markdown(f'<div class="info-box">{desc}</div>', unsafe_allow_html=True)
+                st.markdown(f'<div class="info-box pf-desc"><div class="pf-desc-k">About this profile</div>{desc}</div>', unsafe_allow_html=True)
 
             # Profile details summary card
             _cs  = profile_data.get("check_size")
@@ -832,17 +1008,17 @@ if page == "run":
             if _ov:  _rows.append(("Overlay", _ov))
             if _cp:  _rows.append(("Cut path", _cp))
             if _rows:
+                _icons = {"Preflight": "🔍", "Size check": "📐", "Finishing": "✨", "Overlay": "🖼", "Cut path": "✂️"}
                 _detail_html = "".join(
-                    f'<div style="display:flex;gap:8px;padding:2px 0;border-bottom:1px solid #3d3d3d;">'
-                    f'<span style="color:#9e9e9e;font-size:0.68rem;width:72px;flex-shrink:0;">{k}</span>'
-                    f'<span style="color:#cccccc;font-size:0.68rem;word-break:break-all;">{v}</span></div>'
+                    f'<div class="pf-row"><span class="pf-row-k">{_icons.get(k, "")} {k}</span>'
+                    f'<span class="pf-row-v">{v}</span></div>'
                     for k, v in _rows
                 )
-                st.markdown(f'<div style="background:#191919;border:1px solid #3d3d3d;border-radius:6px;padding:8px 10px;margin-bottom:8px;">{_detail_html}</div>', unsafe_allow_html=True)
+                st.markdown(f'<div class="pf-details">{_detail_html}</div>', unsafe_allow_html=True)
 
             # Step summary
             steps = profile_data.get("steps", [])
-            st.markdown(f'<div style="font-size:0.7rem; color:#9e9e9e; margin-bottom:0.3rem;">{len(steps)} step{"s" if len(steps)!=1 else ""}</div>', unsafe_allow_html=True)
+            st.markdown(f'<span class="pf-pill">{len(steps)} step{"s" if len(steps)!=1 else ""}</span>', unsafe_allow_html=True)
             for i, s in enumerate(steps):
                 op_meta = ws.AVAILABLE_OPS.get(s["op"], {})
                 label = op_meta.get("label", s["op"])
@@ -986,6 +1162,13 @@ if page == "run":
 # PAGE: BUILD PROFILE  (recipe-based)
 # ══════════════════════════════════════════════════════════════════════════════
 elif page == "build":
+    _hero("WS Display · Recipes", "Build a recipe once.", "Run it", " everywhere.",
+          "Chain preflight, finishing, overlays and cutpaths into a profile PreFlow can run on every order.")
+    try:
+        _bcard = st.container(border=True, key="card-build")
+    except TypeError:
+        _bcard = st.container(border=True)
+    _bcard.__enter__()
 
     # ── Sub-mode toggle ────────────────────────────────────────────────────────
     if "bp_mode" not in st.session_state:
@@ -1948,7 +2131,12 @@ elif page == "build":
 # ══════════════════════════════════════════════════════════════════════════════
 # PAGE: PREFLIGHT CHECK
 # ══════════════════════════════════════════════════════════════════════════════
+    _bcard.__exit__(None, None, None)
+
 elif page == "preflight":
+    _hero("WS Display · Preflight", "Know what's in the file", "before", " it prints.",
+          "Checks spot colors, page geometry and your black standard.")
+    st.markdown('<span class="pf-card-row"></span>', unsafe_allow_html=True)
     pf_col1, pf_col2 = st.columns([1, 2])
 
     with pf_col1:
@@ -2001,9 +2189,9 @@ elif page == "preflight":
 # PAGE: PIXELATION CHECK
 # ══════════════════════════════════════════════════════════════════════════════
 elif page == "pixelation":
-    st.markdown("#### 🔍 Pixelation Check")
-    st.caption("Layered PDFs: exact effective ppi of every placed image (WARN / FAIL). "
-               "Flattened files: edge softness + blocky-pixel scan (REVIEW: you look at the crops and decide).")
+    _hero("WS Display · Artwork quality", "Catch", "low-res art", " before it prints.",
+          "Layered PDFs get an exact ppi per image. Flattened files get a softness and blocky-pixel scan, with actual-size crops for you to judge.")
+    st.markdown('<span class="pf-card-row"></span>', unsafe_allow_html=True)
     px_c1, px_c2 = st.columns([1, 2])
     with px_c1:
         px_warn = st.number_input("WARN below (ppi)", 10, 300, 50, 5)

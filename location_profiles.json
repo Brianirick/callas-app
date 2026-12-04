@@ -36,6 +36,16 @@
       "CA": "8ft-3-multi-5-piece",
       "PA": "8ft-3-multi-5-piece",
       "MX": "8ft-3-multi-5-piece"
+    },
+    "OC-Slider-10x7-5": {
+      "CA": "OC-Slider-10x7-5-CA-PA-Pockets-Added",
+      "PA": "OC-Slider-10x7-5-CA-PA-Pockets-Added",
+      "MX": "OC-Slider-10x7-5-Cutpath-only"
+    },
+    "OC-Slider-8x7-5": {
+      "CA": "OC-Slider-8x7-5-CA-PA-Pockets-Added",
+      "PA": "OC-Slider-8x7-5-CA-PA-Pockets-Added",
+      "MX": "OC-Slider-8x7-5-Cutpath-only"
     }
   }
 }

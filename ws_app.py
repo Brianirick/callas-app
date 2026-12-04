@@ -51,186 +51,210 @@ def _github_upload(repo_path: str, file_bytes: bytes, commit_msg: str):
         st.warning(f"GitHub sync skipped: {e}")
 
 # ── Page config ────────────────────────────────────────────────────────────────
-st.set_page_config(page_title="PreFlow", page_icon="🔵", layout="wide")
+st.set_page_config(page_title="PreFlow", page_icon="🟣", layout="wide")
 
 # ── Styles ─────────────────────────────────────────────────────────────────────
+# Look: black canvas, graphite cards, violet accent (Umbrel-style). Colours:
+#   #000 page · #191919 card · #292929 field · #3d3d3d border/hover · #fff / #ccc / #9e9e9e text
+#   #5351f3 action violet · #a47bff accent text · radius: buttons/inputs 24px, cards 16px
 st.markdown("""
 <style>
-    .stApp { background-color: #0f1623; }
-    .main .block-container { background-color: #0f1623; padding-top: 1.2rem; }
-    section[data-testid="stSidebar"] { background-color: #131d2e; border-right: 1px solid rgba(255,255,255,0.08); }
-    section[data-testid="stSidebar"] * { color: #e2e8f0 !important; }
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
-    h1, h2, h3, h4, p, label, div { color: #e2e8f0; }
-    .stMarkdown p { color: #b0bec5; }
+    html, body, .stApp { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif; }
+    .stApp p, .stApp label, .stApp button, .stApp input, .stApp textarea, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
+    .stApp li, .stApp summary, .stApp [data-testid="stMarkdownContainer"], .stApp [data-testid="stMetricValue"]
+    { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif; }
+    [data-testid="stIconMaterial"], .material-icons, .material-symbols-rounded, [class*="material-symbols"]
+    { font-family: 'Material Symbols Rounded', 'Material Icons' !important; }
+    .stApp { background-color: #000000; }
+    [data-testid="stHeader"] { background: transparent; }
+    .main .block-container { background-color: transparent; padding-top: 1.2rem; position: relative; z-index: 1; }
+    section[data-testid="stSidebar"] { background-color: #0a0a0a; border-right: 1px solid rgba(255,255,255,0.08); }
+    section[data-testid="stSidebar"] * { color: #e6e6e6 !important; }
 
-    .stButton>button {
-        background-color: #3b82f6; color: white; border: none;
-        border-radius: 50px; padding: 0.5rem 1.5rem;
-        font-weight: 600; letter-spacing: 0.02em;
-        box-shadow: 0 0 12px rgba(59,130,246,0.35);
-        transition: all 0.15s ease;
+    h1, h2, h3, h4, p, label, div { color: #f2f2f2; }
+    h1, h2, h3, h4 { letter-spacing: -0.02em; font-weight: 600; }
+    .stMarkdown p { color: #cccccc; }
+
+    /* Violet haze behind the page, slowly breathing */
+    .stApp::before {
+        content: ''; display: block; position: fixed; z-index: 0; pointer-events: none;
+        top: -240px; left: 50%; width: 760px; height: 540px; margin-left: -380px; border-radius: 50%;
+        background: radial-gradient(closest-side, rgba(139,92,255,0.40), rgba(139,92,255,0));
+        animation: pf-breathe 6s ease-in-out infinite;
     }
-    .stButton>button:hover { background-color: #60a5fa; box-shadow: 0 0 18px rgba(59,130,246,0.55); }
-    /* Download buttons — same pill style */
-    .stDownloadButton>button {
-        background-color: #1e2a3e; color: #e2e8f0 !important; border: 1px solid rgba(59,130,246,0.4);
-        border-radius: 50px; padding: 0.5rem 1.5rem;
-        font-weight: 600; letter-spacing: 0.02em;
-        transition: all 0.15s ease;
+
+    /* Buttons: primary = violet fill, everything else = graphite pill */
+    .stButton>button, .stDownloadButton>button {
+        border-radius: 24px; padding: 0.5rem 1.4rem; font-weight: 500; font-size: 0.85rem;
+        letter-spacing: 0; border: 1px solid transparent;
+        transition: background-color .25s ease, transform .2s ease, box-shadow .3s ease, border-color .25s ease;
     }
-    .stDownloadButton>button:hover {
-        background-color: #2d3f5e; color: #fff !important;
-        border-color: #3b82f6; box-shadow: 0 0 12px rgba(59,130,246,0.3);
+    .stButton>button p, .stDownloadButton>button p { white-space: nowrap; overflow: visible; text-overflow: clip; }
+    .stButton>button:hover, .stDownloadButton>button:hover { transform: translateY(-1px); }
+    .stButton>button[kind="primary"] {
+        background-color: #5351f3; color: #ffffff; border-color: #5351f3;
+        box-shadow: 0 0 0 0 rgba(83,81,243,0.0);
     }
-    /* Secondary buttons — keep pill shape but dim them */
-    .stButton>button[kind="secondary"] {
-        background-color: rgba(59,130,246,0.18) !important; color: #93b4d4 !important;
-        border: 1px solid rgba(59,130,246,0.3) !important; box-shadow: none !important;
+    .stButton>button[kind="primary"]:hover {
+        background-color: #6664f7; border-color: #6664f7; color: #fff; box-shadow: 0 0 0 6px rgba(83,81,243,0.20);
     }
-    .stButton>button[kind="secondary"]:hover {
-        background-color: rgba(59,130,246,0.35) !important; color: white !important;
-        box-shadow: 0 0 12px rgba(59,130,246,0.3) !important;
+    .stButton>button[kind="secondary"], .stDownloadButton>button {
+        background-color: #191919 !important; color: #f2f2f2 !important;
+        border: 1px solid rgba(255,255,255,0.14) !important; box-shadow: none !important;
     }
-    /* Disabled buttons — dark background so arrows/text stay visible */
+    .stButton>button[kind="secondary"]:hover, .stDownloadButton>button:hover {
+        background-color: #3d3d3d !important; color: #fff !important; border-color: rgba(255,255,255,0.35) !important;
+    }
     .stButton>button:disabled, .stButton>button[disabled] {
-        background-color: #1a2535 !important; color: #3d5068 !important;
-        border: 1px solid rgba(59,130,246,0.1) !important;
-        box-shadow: none !important; opacity: 1 !important;
+        background-color: #111111 !important; color: #4a4a4a !important;
+        border: 1px solid rgba(255,255,255,0.06) !important; box-shadow: none !important; opacity: 1 !important; transform: none;
     }
 
-    .stSelectbox>div>div, .stNumberInput>div>div>input, .stTextInput>div>div>input,
-    .stTextArea textarea {
-        background-color: #1e2a3e !important; color: #e2e8f0 !important;
-        border: 1px solid rgba(255,255,255,0.12) !important; border-radius: 6px !important;
+    .stSelectbox>div>div, .stTextArea textarea,
+    .stTextInput [data-baseweb="input"], .stNumberInput [data-baseweb="input"] {
+        background-color: #000000 !important; color: #f2f2f2 !important;
+        border: 1px solid #3d3d3d !important; border-radius: 24px !important;
+        transition: border-color .25s ease, box-shadow .25s ease;
     }
-    /* Text area — all possible selectors */
+    .stTextInput [data-baseweb="base-input"], .stNumberInput [data-baseweb="base-input"] {
+        background-color: transparent !important; border: none !important; border-radius: 24px !important;
+    }
+    .stTextInput input, .stNumberInput input { background-color: transparent !important; border: none !important; color: #f2f2f2 !important; }
+    .stNumberInput button { background-color: transparent !important; border: none !important; }
+    .stTextArea textarea { border-radius: 16px !important; }
+    .stSelectbox>div>div:focus-within, .stTextInput [data-baseweb="input"]:focus-within, .stNumberInput [data-baseweb="input"]:focus-within,
+    .stTextArea textarea:focus { border-color: #a47bff !important; box-shadow: 0 0 0 3px rgba(139,92,255,0.22) !important; }
+    /* Text area: every selector Streamlit generates */
     .stTextArea, .stTextArea > div, .stTextArea > div > div,
-    .stTextArea > label + div, .stTextArea > label + div > div { background-color: #1e2a3e !important; }
+    .stTextArea > label + div, .stTextArea > label + div > div { background-color: transparent !important; }
     [data-baseweb="textarea"], [data-baseweb="base-input"],
     [data-baseweb="textarea"] textarea, [data-baseweb="base-input"] textarea,
-    textarea { background-color: #1e2a3e !important; color: #e2e8f0 !important; }
-    textarea::placeholder { color: #4a6080 !important; }
-    /* Selectbox — force white on every possible selector Streamlit generates */
-    .stSelectbox *, .stSelectbox *::before, .stSelectbox *::after { color: #e2e8f0 !important; }
-    [data-baseweb="select"] { background-color: #1e2a3e !important; }
-    [data-baseweb="select"] * { color: #e2e8f0 !important; background-color: #1e2a3e !important; }
-    [data-baseweb="select"] input { color: #e2e8f0 !important; }
-    [data-baseweb="select"] [data-baseweb="single-value"] { color: #e2e8f0 !important; }
-    [data-baseweb="select"] [class*="singleValue"] { color: #e2e8f0 !important; }
-    [data-baseweb="select"] [class*="placeholder"] { color: #7f9bb5 !important; }
-    [data-baseweb="select"] svg { fill: #e2e8f0 !important; }
-    [data-baseweb="popover"] { background-color: #1e2a3e !important; }
-    [data-baseweb="menu"] { background-color: #1e2a3e !important; }
-    [data-baseweb="menu"] li { background-color: #1e2a3e !important; color: #e2e8f0 !important; }
-    [data-baseweb="menu"] li:hover { background-color: #2d3f5e !important; color: #fff !important; }
-    [role="listbox"] { background-color: #1e2a3e !important; }
-    [role="option"] { background-color: #1e2a3e !important; color: #e2e8f0 !important; }
-    [role="option"]:hover { background-color: #2d3f5e !important; color: #fff !important; }
+    textarea { background-color: #000000 !important; color: #f2f2f2 !important; }
+    textarea::placeholder { color: #9e9e9e !important; }
+    /* Selectbox: force light text on every selector Streamlit generates */
+    .stSelectbox *, .stSelectbox *::before, .stSelectbox *::after { color: #f2f2f2 !important; }
+    [data-baseweb="select"] { background-color: #000000 !important; border-radius: 24px !important; }
+    [data-baseweb="select"] * { color: #f2f2f2 !important; background-color: #000000 !important; }
+    [data-baseweb="select"] input { color: #f2f2f2 !important; }
+    [data-baseweb="select"] [data-baseweb="single-value"] { color: #f2f2f2 !important; }
+    [data-baseweb="select"] [class*="singleValue"] { color: #f2f2f2 !important; }
+    [data-baseweb="select"] [class*="placeholder"] { color: #9e9e9e !important; }
+    [data-baseweb="select"] svg { fill: #f2f2f2 !important; }
+    [data-baseweb="popover"] { background-color: #191919 !important; border-radius: 16px !important; }
+    [data-baseweb="menu"] { background-color: #191919 !important; }
+    [data-baseweb="menu"] li { background-color: #191919 !important; color: #f2f2f2 !important; }
+    [data-baseweb="menu"] li:hover { background-color: #3d3d3d !important; color: #fff !important; }
+    [role="listbox"] { background-color: #191919 !important; }
+    [role="option"] { background-color: #191919 !important; color: #f2f2f2 !important; }
+    [role="option"]:hover { background-color: #3d3d3d !important; color: #fff !important; }
 
-    .stApp::before {
-        content: ''; display: block; height: 3px;
-        background: linear-gradient(90deg, #3b82f6, #60a5fa, #2563eb);
-        position: fixed; top: 0; left: 0; right: 0; z-index: 9999;
-    }
-
-    .stFileUploader { background-color: #1a2540; border: 1px dashed rgba(59,130,246,0.4); border-radius: 8px; padding: 0.5rem; }
-    .stFileUploader label { color: #7f9bb5 !important; }
-    [data-testid="stFileUploaderDropzone"] { background-color: #1a2540 !important; border: none !important; }
-    [data-testid="stFileUploaderDropzone"] button { background-color: #3b82f6 !important; color: white !important; border: none !important; border-radius: 6px !important; }
+    .stFileUploader { background-color: #191919; border: 1px dashed #61635d; border-radius: 16px; padding: 0.5rem;
+        transition: border-color .3s ease, background-color .3s ease; }
+    .stFileUploader:hover { border-color: #a47bff; background-color: #17142b; }
+    .stFileUploader label { color: #9e9e9e !important; }
+    [data-testid="stFileUploaderDropzone"] { background-color: transparent !important; border: none !important; }
+    [data-testid="stFileUploaderDropzone"] button { background-color: #5351f3 !important; color: white !important; border: none !important; border-radius: 24px !important; }
     [data-testid="stFileUploaderDropzone"] small,
     [data-testid="stFileUploaderDropzone"] span,
     [data-testid="stFileUploaderDropzoneInstructions"] small,
-    [data-testid="stFileUploaderDropzoneInstructions"] span { color: #4a6080 !important; }
+    [data-testid="stFileUploaderDropzoneInstructions"] span { color: #9e9e9e !important; }
 
-    .streamlit-expanderHeader { background-color: #1a2540 !important; color: #e2e8f0 !important; border-radius: 6px; }
-    .streamlit-expanderContent { background-color: #161f31 !important; border: 1px solid rgba(255,255,255,0.06); border-radius: 0 0 6px 6px; }
+    .streamlit-expanderHeader { background-color: #191919 !important; color: #f2f2f2 !important; border-radius: 16px; }
+    .streamlit-expanderContent { background-color: #141414 !important; border: 1px solid rgba(255,255,255,0.06); border-radius: 0 0 16px 16px; }
     /* Newer Streamlit expander selectors */
-    [data-testid="stExpander"] { background-color: #1a2540 !important; border: 1px solid rgba(255,255,255,0.08) !important; border-radius: 6px !important; }
-    [data-testid="stExpander"] details { background-color: #1a2540 !important; }
-    [data-testid="stExpander"] summary { background-color: #1a2540 !important; color: #e2e8f0 !important; }
-    [data-testid="stExpander"] summary:hover { background-color: #1e2f4a !important; }
-    [data-testid="stExpander"] summary * { color: #e2e8f0 !important; }
-    [data-testid="stExpander"] summary svg { fill: #e2e8f0 !important; }
-    [data-testid="stExpanderDetails"] { background-color: #161f31 !important; color: #e2e8f0 !important; }
-    [data-testid="stExpanderDetails"] * { color: #e2e8f0 !important; }
+    [data-testid="stExpander"] { background-color: #191919 !important; border: 1px solid rgba(255,255,255,0.08) !important; border-radius: 16px !important;
+        transition: transform .35s cubic-bezier(.2,.7,.2,1), box-shadow .35s ease; }
+    [data-testid="stExpander"]:hover { box-shadow: 0 10px 20px rgba(83,81,243,0.22); }
+    [data-testid="stExpander"] details { background-color: #191919 !important; border-radius: 16px; }
+    [data-testid="stExpander"] summary { background-color: #191919 !important; color: #f2f2f2 !important; border-radius: 16px; }
+    [data-testid="stExpander"] summary:hover { background-color: #292929 !important; }
+    [data-testid="stExpander"] summary * { color: #f2f2f2 !important; }
+    [data-testid="stExpander"] summary svg { fill: #f2f2f2 !important; }
+    [data-testid="stExpanderDetails"] { background-color: #141414 !important; color: #f2f2f2 !important; }
+    [data-testid="stExpanderDetails"] * { color: #f2f2f2 !important; }
 
     hr { border-color: rgba(255,255,255,0.08) !important; }
-    .stCaption, footer { color: #4a6080 !important; }
-    .stSpinner > div { border-top-color: #3b82f6 !important; }
+    .stCaption, footer { color: #9e9e9e !important; }
+    .stSpinner > div { border-top-color: #a47bff !important; }
+    [data-testid="stAlert"] { border-radius: 16px !important; border: 1px solid rgba(255,255,255,0.08); }
+    [data-testid="stAlert"]:has([data-testid="stAlertContentInfo"]) { background-color: rgba(139,92,255,0.10) !important; border-color: rgba(139,92,255,0.40) !important; }
 
     [data-testid="metric-container"] {
-        background-color: #1a2540; border: 1px solid rgba(255,255,255,0.08);
-        border-radius: 8px; padding: 0.75rem 1rem;
+        background-color: #191919; border: 1px solid rgba(255,255,255,0.06);
+        border-radius: 16px; padding: 1rem 1.25rem;
+        transition: transform .35s cubic-bezier(.2,.7,.2,1), box-shadow .35s ease;
     }
-    [data-testid="metric-container"] label { color: #7f9bb5 !important; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
-    [data-testid="metric-container"] [data-testid="stMetricValue"] { color: #fff !important; font-size: 1.6rem !important; font-weight: 700; }
+    [data-testid="metric-container"]:hover { transform: translateY(-3px); box-shadow: 0 10px 20px rgba(83,81,243,0.25); }
+    [data-testid="metric-container"] label { color: #9e9e9e !important; font-size: 0.75rem; letter-spacing: 0; }
+    [data-testid="metric-container"] [data-testid="stMetricValue"] { color: #fff !important; font-size: 1.7rem !important; font-weight: 600; letter-spacing: -0.03em; }
 
-    .result-box  { background: rgba(34,197,94,0.1);  border-left: 4px solid #22c55e; padding: 1rem; border-radius: 4px; margin: 0.5rem 0; color: #e2e8f0; }
-    .issue-box   { background: rgba(239,68,68,0.1);  border-left: 4px solid #ef4444; padding: 1rem; border-radius: 4px; margin: 0.5rem 0; color: #e2e8f0; }
-    .warn-box    { background: rgba(234,179,8,0.1);  border-left: 4px solid #eab308; padding: 1rem; border-radius: 4px; margin: 0.5rem 0; color: #e2e8f0; }
-    .info-box    { background: rgba(37,99,235,0.1);  border-left: 4px solid #2563eb; padding: 1rem; border-radius: 4px; margin: 0.5rem 0; color: #e2e8f0; }
+    .result-box  { background: rgba(34,197,94,0.10);  border: 1px solid rgba(34,197,94,0.35);  padding: 1rem 1.25rem; border-radius: 16px; margin: 0.5rem 0; color: #f2f2f2; }
+    .issue-box   { background: rgba(239,68,68,0.10);  border: 1px solid rgba(239,68,68,0.40);  padding: 1rem 1.25rem; border-radius: 16px; margin: 0.5rem 0; color: #f2f2f2; }
+    .warn-box    { background: rgba(234,179,8,0.10);  border: 1px solid rgba(234,179,8,0.35);  padding: 1rem 1.25rem; border-radius: 16px; margin: 0.5rem 0; color: #f2f2f2; }
+    .info-box    { background: rgba(139,92,255,0.10); border: 1px solid rgba(139,92,255,0.40); padding: 1rem 1.25rem; border-radius: 16px; margin: 0.5rem 0; color: #f2f2f2; }
 
     /* Step cards in builder */
     .step-card {
-        background: #1a2540; border: 1px solid rgba(59,130,246,0.2);
-        border-radius: 8px; padding: 0.75rem 1rem; margin: 0.4rem 0;
+        background: #191919; border: 1px solid rgba(255,255,255,0.08);
+        border-radius: 16px; padding: 0.85rem 1.1rem; margin: 0.4rem 0;
+        transition: transform .35s cubic-bezier(.2,.7,.2,1), box-shadow .35s ease;
     }
-    .step-num { color: #3b82f6; font-weight: 700; font-size: 0.85rem; }
-    .step-label { color: #e2e8f0; font-weight: 600; font-size: 0.9rem; }
-    .step-params { color: #7f9bb5; font-size: 0.78rem; margin-top: 2px; }
+    .step-card:hover { transform: translateY(-2px); box-shadow: 0 10px 20px rgba(83,81,243,0.22); }
+    .step-num { color: #a47bff; font-weight: 700; font-size: 0.85rem; }
+    .step-label { color: #f2f2f2; font-weight: 600; font-size: 0.9rem; }
+    .step-params { color: #9e9e9e; font-size: 0.78rem; margin-top: 2px; }
 
-    /* Tab styling — match Upload button exactly */
-    .stTabs [data-baseweb="tab-list"] {
-        background-color: transparent !important;
-        border: none !important;
-        padding: 0 !important;
-        gap: 8px !important;
-    }
+    /* Tabs: graphite pills, selected = violet */
+    .stTabs [data-baseweb="tab-list"] { background-color: transparent !important; border: none !important; padding: 0 !important; gap: 8px !important; }
     .stTabs [data-baseweb="tab"] {
-        background-color: #3b82f6 !important;
-        color: #ffffff !important;
-        border-radius: 6px !important;
-        font-weight: 600 !important;
-        font-size: 0.87rem !important;
-        padding: 0.48rem 1.4rem !important;
-        border: none !important;
-        letter-spacing: 0.01em !important;
-        opacity: 0.55 !important;
-        transition: all 0.15s ease !important;
+        background-color: #191919 !important; color: #cccccc !important;
+        border-radius: 24px !important; font-weight: 500 !important; font-size: 0.87rem !important;
+        padding: 0.48rem 1.4rem !important; border: 1px solid rgba(255,255,255,0.10) !important;
+        transition: background-color .25s ease, color .25s ease, box-shadow .3s ease !important;
     }
-    .stTabs [data-baseweb="tab"]:hover {
-        opacity: 0.8 !important;
-        box-shadow: 0 0 12px rgba(59,130,246,0.4) !important;
-    }
+    .stTabs [data-baseweb="tab"]:hover { background-color: #3d3d3d !important; color: #fff !important; }
     .stTabs [aria-selected="true"] {
-        background-color: #3b82f6 !important;
-        color: #ffffff !important;
-        opacity: 1 !important;
-        box-shadow: 0 0 18px rgba(59,130,246,0.6) !important;
+        background-color: #5351f3 !important; color: #ffffff !important; border-color: #5351f3 !important;
+        box-shadow: 0 0 0 5px rgba(83,81,243,0.18) !important;
     }
     .stTabs [data-baseweb="tab-highlight"] { display: none !important; }
     .stTabs [data-baseweb="tab-border"]    { display: none !important; }
     .stTabs [data-baseweb="tab-panel"] { padding-top: 1.2rem !important; }
+
+    /* Gentle entrance for new cards and results */
+    [data-testid="metric-container"], [data-testid="stExpander"], .step-card,
+    .result-box, .issue-box, .warn-box, .info-box, .stFileUploader {
+        animation: pf-rise .6s cubic-bezier(.2,.7,.2,1) both;
+    }
+    @keyframes pf-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+    @keyframes pf-breathe { 0%,100% { opacity: .55; transform: scale(1); } 50% { opacity: .95; transform: scale(1.08); } }
+    @media (prefers-reduced-motion: reduce) {
+        .stApp::before, [data-testid="metric-container"], [data-testid="stExpander"], .step-card,
+        .result-box, .issue-box, .warn-box, .info-box, .stFileUploader { animation: none !important; }
+        .stButton>button, .stDownloadButton>button, [data-testid="metric-container"], .step-card { transition: none !important; }
+    }
 </style>
 """, unsafe_allow_html=True)
 
 # ── Header ─────────────────────────────────────────────────────────────────────
 st.markdown("""
-<div style="display:flex; align-items:center; gap:1.2rem; padding:0.5rem 0 1.2rem 0;
+<div style="display:flex; align-items:center; gap:1.1rem; padding:0.5rem 0 1.2rem 0;
             border-bottom:1px solid rgba(255,255,255,0.08); margin-bottom:1.5rem;">
-    <div style="background:linear-gradient(135deg,#1d4ed8,#3b82f6); width:64px; height:64px; border-radius:12px;
-                display:flex; align-items:center; justify-content:center; font-size:1.1rem; font-weight:900;
+    <div style="background:#5351f3; width:56px; height:56px; border-radius:16px;
+                display:flex; align-items:center; justify-content:center; font-size:1.05rem; font-weight:700;
                 color:white; letter-spacing:-0.03em; flex-shrink:0;
-                box-shadow:0 0 28px rgba(59,130,246,0.5), 0 4px 12px rgba(0,0,0,0.4);">PF</div>
+                box-shadow:0 0 0 6px rgba(83,81,243,0.18), 0 10px 20px rgba(83,81,243,0.30);">PF</div>
     <div>
-        <div style="font-size:1.6rem; font-weight:900; color:#fff; letter-spacing:-0.01em; line-height:1.1;">PreFlow</div>
-        <div style="font-size:0.7rem; color:#3b82f6; letter-spacing:0.12em; text-transform:uppercase; font-weight:600; margin-top:2px;">
+        <div style="font-size:1.7rem; font-weight:600; color:#fff; letter-spacing:-0.03em; line-height:1.1;">PreFlow</div>
+        <div style="font-size:0.72rem; color:#a47bff; letter-spacing:0.08em; text-transform:uppercase; font-weight:500; margin-top:3px;">
             Prepress &nbsp;·&nbsp; Workflow &nbsp;·&nbsp; System
         </div>
     </div>
 </div>
 """, unsafe_allow_html=True)
+
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -693,7 +717,7 @@ def success_banner(operation: str):
         <div style="font-size:1.5rem;">✅</div>
         <div>
             <div style="color:#22c55e; font-weight:700; font-size:0.95rem;">Processing Complete</div>
-            <div style="color:#7f9bb5; font-size:0.8rem; margin-top:2px;">{operation}</div>
+            <div style="color:#9e9e9e; font-size:0.8rem; margin-top:2px;">{operation}</div>
         </div>
     </div>""", unsafe_allow_html=True)
 
@@ -702,8 +726,8 @@ def success_banner(operation: str):
 with st.sidebar:
     st.markdown("""
     <div style="padding:0.6rem 0 1rem 0; border-bottom:1px solid rgba(255,255,255,0.08); margin-bottom:1rem;">
-        <div style="font-size:0.65rem; color:#3b82f6; letter-spacing:0.14em; text-transform:uppercase; font-weight:700;">PDF AUTOMATION SUITE</div>
-        <div style="font-size:0.62rem; color:#4a6080; margin-top:2px;">v2.0 &nbsp;·&nbsp; WS Display</div>
+        <div style="font-size:0.65rem; color:#a47bff; letter-spacing:0.14em; text-transform:uppercase; font-weight:700;">PDF AUTOMATION SUITE</div>
+        <div style="font-size:0.62rem; color:#9e9e9e; margin-top:2px;">v2.0 &nbsp;·&nbsp; WS Display</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -734,10 +758,10 @@ with st.sidebar:
     cp_count  = len(list_s3_pdfs("cutpath"))
     pf_count  = len(list(PROFILES_DIR.glob("*.json")))
     st.markdown(f"""
-    <div style="font-size:0.78rem; color:#7f9bb5; line-height:2;">
-        📂 Profiles: <b style="color:#e2e8f0;">{pf_count}</b><br>
-        🖼 Overlays: <b style="color:#e2e8f0;">{ov_count}</b><br>
-        ✂️ Cutpaths: <b style="color:#e2e8f0;">{cp_count}</b>
+    <div style="font-size:0.78rem; color:#9e9e9e; line-height:2;">
+        📂 Profiles: <b style="color:#f2f2f2;">{pf_count}</b><br>
+        🖼 Overlays: <b style="color:#f2f2f2;">{ov_count}</b><br>
+        ✂️ Cutpaths: <b style="color:#f2f2f2;">{cp_count}</b>
     </div>
     """, unsafe_allow_html=True)
     if ov_count == 0:
@@ -750,7 +774,7 @@ with st.sidebar:
 if "page" not in st.session_state:
     st.session_state.page = "run"
 
-nav1, nav2, nav3, nav4, nav_space = st.columns([1.2, 1.3, 1.5, 1.6, 4])
+nav1, nav2, nav3, nav4, nav_space = st.columns([1.7, 1.8, 2.0, 2.2, 2.3])
 _cur = st.session_state.page
 with nav1:
     if st.button("▶  Run Profile", use_container_width=True, type="primary" if _cur=="run" else "secondary"):
@@ -769,7 +793,7 @@ with nav4:
         st.session_state.page = "pixelation"
         st.rerun()
 
-st.markdown('<div style="border-bottom:2px solid rgba(59,130,246,0.4); margin:0.6rem 0 1.2rem 0;"></div>', unsafe_allow_html=True)
+st.markdown('<div style="border-bottom:2px solid rgba(139,92,255,0.4); margin:0.6rem 0 1.2rem 0;"></div>', unsafe_allow_html=True)
 
 page = st.session_state.page
 
@@ -785,7 +809,7 @@ if page == "run":
         left, right = st.columns([1, 2])
 
         with left:
-            st.markdown('<div style="font-size:0.72rem; color:#60a5fa; text-transform:uppercase; letter-spacing:0.1em; font-weight:700; margin-bottom:0.4rem;">Select Profile</div>', unsafe_allow_html=True)
+            st.markdown('<div style="font-size:0.72rem; color:#a47bff; text-transform:uppercase; letter-spacing:0.1em; font-weight:700; margin-bottom:0.4rem;">Select Profile</div>', unsafe_allow_html=True)
             profile_name = st.selectbox("Profile", list(all_profiles.keys()), label_visibility="collapsed")
             _, profile_data = all_profiles[profile_name]
 
@@ -809,16 +833,16 @@ if page == "run":
             if _cp:  _rows.append(("Cut path", _cp))
             if _rows:
                 _detail_html = "".join(
-                    f'<div style="display:flex;gap:8px;padding:2px 0;border-bottom:1px solid #1e2a3a;">'
-                    f'<span style="color:#7f9bb5;font-size:0.68rem;width:72px;flex-shrink:0;">{k}</span>'
-                    f'<span style="color:#cbd5e1;font-size:0.68rem;word-break:break-all;">{v}</span></div>'
+                    f'<div style="display:flex;gap:8px;padding:2px 0;border-bottom:1px solid #3d3d3d;">'
+                    f'<span style="color:#9e9e9e;font-size:0.68rem;width:72px;flex-shrink:0;">{k}</span>'
+                    f'<span style="color:#cccccc;font-size:0.68rem;word-break:break-all;">{v}</span></div>'
                     for k, v in _rows
                 )
-                st.markdown(f'<div style="background:#0f1a2e;border:1px solid #1e2a3a;border-radius:6px;padding:8px 10px;margin-bottom:8px;">{_detail_html}</div>', unsafe_allow_html=True)
+                st.markdown(f'<div style="background:#191919;border:1px solid #3d3d3d;border-radius:6px;padding:8px 10px;margin-bottom:8px;">{_detail_html}</div>', unsafe_allow_html=True)
 
             # Step summary
             steps = profile_data.get("steps", [])
-            st.markdown(f'<div style="font-size:0.7rem; color:#7f9bb5; margin-bottom:0.3rem;">{len(steps)} step{"s" if len(steps)!=1 else ""}</div>', unsafe_allow_html=True)
+            st.markdown(f'<div style="font-size:0.7rem; color:#9e9e9e; margin-bottom:0.3rem;">{len(steps)} step{"s" if len(steps)!=1 else ""}</div>', unsafe_allow_html=True)
             for i, s in enumerate(steps):
                 op_meta = ws.AVAILABLE_OPS.get(s["op"], {})
                 label = op_meta.get("label", s["op"])
@@ -831,7 +855,7 @@ if page == "run":
                 </div>""", unsafe_allow_html=True)
 
         with right:
-            st.markdown('<div style="font-size:0.75rem; color:#7f9bb5; text-transform:uppercase; letter-spacing:0.08em; font-weight:600; margin-bottom:0.5rem;">Upload PDF</div>', unsafe_allow_html=True)
+            st.markdown('<div style="font-size:0.75rem; color:#9e9e9e; text-transform:uppercase; letter-spacing:0.08em; font-weight:600; margin-bottom:0.5rem;">Upload PDF</div>', unsafe_allow_html=True)
             uploaded = st.file_uploader("Drop your PDF here", type=["pdf"], label_visibility="collapsed")
 
             if uploaded:
@@ -1032,7 +1056,7 @@ elif page == "build":
 
         with _add_col:
             st.markdown(
-                '<div style="font-size:0.68rem; color:#3b82f6; text-transform:uppercase;'
+                '<div style="font-size:0.68rem; color:#a47bff; text-transform:uppercase;'
                 'letter-spacing:0.12em; font-weight:700; margin-bottom:0.6rem;">➕ Add Step</div>',
                 unsafe_allow_html=True
             )
@@ -1066,7 +1090,7 @@ elif page == "build":
                 _sel_op_id   = _op_ids[_sel_op_idx]
                 _sel_op_meta = _ops_filtered[_sel_op_id]
                 st.markdown(
-                    f'<div style="font-size:0.71rem; color:#7f9bb5; margin-bottom:0.35rem;">'
+                    f'<div style="font-size:0.71rem; color:#9e9e9e; margin-bottom:0.35rem;">'
                     f'{_sel_op_meta.get("description","")}</div>',
                     unsafe_allow_html=True
                 )
@@ -1106,7 +1130,7 @@ elif page == "build":
 
         with _steps_col:
             st.markdown(
-                '<div style="font-size:0.68rem; color:#3b82f6; text-transform:uppercase;'
+                '<div style="font-size:0.68rem; color:#a47bff; text-transform:uppercase;'
                 'letter-spacing:0.12em; font-weight:700; margin-bottom:0.6rem;">📋 Profile Steps</div>',
                 unsafe_allow_html=True
             )
@@ -1118,20 +1142,20 @@ elif page == "build":
                     _cat_ref  = ws.AVAILABLE_CHECKS if _is_chk else ws.AVAILABLE_OPS
                     _sm       = _cat_ref.get(_step["op"], {})
                     _slabel   = _sm.get("label", _step["op"])
-                    _badge_c  = "#3b82f6" if _is_chk else "#f97316"
+                    _badge_c  = "#a47bff" if _is_chk else "#f97316"
                     _badge_t  = "CHECK"   if _is_chk else "FIXUP"
                     _pstr     = (", ".join(f"{k}={v}" for k, v in _step["params"].items())
                                  if _step.get("params") else "")
                     _rc1, _rup, _rdn, _rc2 = st.columns([6, 0.6, 0.6, 0.7])
                     with _rc1:
                         st.markdown(
-                            f'<div style="background:#1e2a3a;border-radius:6px;padding:7px 11px;'
+                            f'<div style="background:#3d3d3d;border-radius:6px;padding:7px 11px;'
                             f'margin-bottom:5px;border-left:3px solid {_badge_c};">'
                             f'<span style="font-size:0.60rem;color:{_badge_c};text-transform:uppercase;'
                             f'font-weight:700;letter-spacing:0.1em;">{_badge_t}</span>'
-                            f'<span style="font-size:0.72rem;color:#e2e8f0;margin-left:8px;font-weight:600;">'
+                            f'<span style="font-size:0.72rem;color:#f2f2f2;margin-left:8px;font-weight:600;">'
                             f'{_si+1}. {_slabel}</span>'
-                            + (f'<div style="font-size:0.64rem;color:#7f9bb5;margin-top:2px;">{_pstr}</div>'
+                            + (f'<div style="font-size:0.64rem;color:#9e9e9e;margin-top:2px;">{_pstr}</div>'
                                if _pstr else "")
                             + "</div>",
                             unsafe_allow_html=True
@@ -1333,7 +1357,7 @@ elif page == "build":
 
     def _stage_header(icon, label, tooltip=""):
         st.markdown(
-            f'<div style="font-size:0.68rem; color:#3b82f6; text-transform:uppercase; '
+            f'<div style="font-size:0.68rem; color:#a47bff; text-transform:uppercase; '
             f'letter-spacing:0.12em; font-weight:700; margin-bottom:0.3rem;">{icon} {label}</div>',
             unsafe_allow_html=True
         )
@@ -1348,7 +1372,7 @@ elif page == "build":
             help="60-50-50-100 = WS Display standard · 75-75-75-100 = rich black"
         )
         st.markdown(
-            '<div style="font-size:0.72rem; color:#7f9bb5; margin-top:0.3rem;">'
+            '<div style="font-size:0.72rem; color:#9e9e9e; margin-top:0.3rem;">'
             '60-50-50-100 = WS standard<br>75-75-75-100 = rich black</div>',
             unsafe_allow_html=True
         )
@@ -1359,7 +1383,7 @@ elif page == "build":
         if st.session_state.rb_finishing != "— none —":
             _sel_fin_stem = finishing_profiles.get(st.session_state.rb_finishing, "")
             st.markdown(
-                f'<div style="font-size:0.72rem; color:#7f9bb5; margin-top:0.3rem;">'
+                f'<div style="font-size:0.72rem; color:#9e9e9e; margin-top:0.3rem;">'
                 f'{_sel_fin_stem}.json</div>',
                 unsafe_allow_html=True
             )
@@ -1407,7 +1431,7 @@ elif page == "build":
                                         help="CCW degrees. 270 = -90° (most common for throws)"
                                     )
                                 st.markdown(
-                                    '<div style="font-size:0.72rem;color:#7f9bb5;margin-bottom:2px;">'
+                                    '<div style="font-size:0.72rem;color:#9e9e9e;margin-bottom:2px;">'
                                     'Source crop — inches from lower-left of artwork</div>',
                                     unsafe_allow_html=True
                                 )
@@ -1422,7 +1446,7 @@ elif page == "build":
                                 with _s4:
                                     _sh = st.number_input("H", value=float(_src[3]), step=0.25, format="%.3f", key=f"imp_p{_pi}_sh")
                                 st.markdown(
-                                    '<div style="font-size:0.72rem;color:#7f9bb5;margin-bottom:2px;">'
+                                    '<div style="font-size:0.72rem;color:#9e9e9e;margin-bottom:2px;">'
                                     'Destination — inches from lower-left of output sheet</div>',
                                     unsafe_allow_html=True
                                 )
@@ -1449,7 +1473,7 @@ elif page == "build":
                         # ── Source crop preview ──────────────────────────────
                         st.divider()
                         st.markdown(
-                            '<div style="font-size:0.8rem;color:#7f9bb5;margin-bottom:4px;">'
+                            '<div style="font-size:0.8rem;color:#9e9e9e;margin-bottom:4px;">'
                             '👁 Preview source crops</div>',
                             unsafe_allow_html=True
                         )
@@ -1531,7 +1555,7 @@ elif page == "build":
                             )
             # Impose cutpath selector — shown whenever an impose finishing is selected
             st.markdown(
-                '<div style="font-size:0.72rem; color:#7f9bb5; margin-top:0.5rem;">✂️ Impose Cutpath</div>',
+                '<div style="font-size:0.72rem; color:#9e9e9e; margin-top:0.5rem;">✂️ Impose Cutpath</div>',
                 unsafe_allow_html=True
             )
             st.selectbox(
@@ -1594,7 +1618,7 @@ elif page == "build":
                         for _li, _lbl in enumerate(_labels):
                             _anc = _lbl.get("anchor", f"Label {_li+1}")
                             st.markdown(
-                                f'<div style="font-size:0.72rem;color:#7f9bb5;margin-bottom:4px;">'
+                                f'<div style="font-size:0.72rem;color:#9e9e9e;margin-bottom:4px;">'
                                 f'{"⬅" if _anc=="LowerLeft" else "➡"} {_anc}</div>',
                                 unsafe_allow_html=True
                             )
@@ -1697,7 +1721,7 @@ elif page == "build":
                 for _li, _lbl in enumerate(_lc.get("labels", [])):
                     _anc = _lbl.get("anchor", f"Label {_li+1}")
                     st.markdown(
-                        f'<div style="font-size:0.72rem;color:#7f9bb5;margin-bottom:4px;">'
+                        f'<div style="font-size:0.72rem;color:#9e9e9e;margin-bottom:4px;">'
                         f'{"⬅" if _anc=="LowerLeft" else "➡"} {_anc}</div>',
                         unsafe_allow_html=True)
                     _lc1, _lc2, _lc3, _lc4 = st.columns(4)
@@ -1774,8 +1798,8 @@ elif page == "build":
         ] if s
     ]
     st.markdown(
-        f'<div style="font-size:0.75rem; color:#7f9bb5; margin-bottom:0.5rem;">'
-        f'Pipeline: <b style="color:#e2e8f0;">'
+        f'<div style="font-size:0.75rem; color:#9e9e9e; margin-bottom:0.5rem;">'
+        f'Pipeline: <b style="color:#f2f2f2;">'
         + " → ".join(stages_defined or ["(nothing selected)"])
         + "</b></div>",
         unsafe_allow_html=True
@@ -1931,10 +1955,10 @@ elif page == "preflight":
         st.markdown("#### Options")
         black_target = st.selectbox("Black ink target", ["60-50-50-100", "75-75-75-100"],
                                     help="60-50-50-100 = WS Display standard. 75-75-75-100 = rich black.")
-        st.markdown('<div style="font-size:0.8rem; color:#7f9bb5; margin-top:0.5rem;">Checks for spot colors, page geometry issues, and validates against your black standard.</div>', unsafe_allow_html=True)
+        st.markdown('<div style="font-size:0.8rem; color:#9e9e9e; margin-top:0.5rem;">Checks for spot colors, page geometry issues, and validates against your black standard.</div>', unsafe_allow_html=True)
 
     with pf_col2:
-        st.markdown('<div style="font-size:0.75rem; color:#7f9bb5; text-transform:uppercase; letter-spacing:0.08em; font-weight:600; margin-bottom:0.5rem;">Upload PDF</div>', unsafe_allow_html=True)
+        st.markdown('<div style="font-size:0.75rem; color:#9e9e9e; text-transform:uppercase; letter-spacing:0.08em; font-weight:600; margin-bottom:0.5rem;">Upload PDF</div>', unsafe_allow_html=True)
         pf_uploaded = st.file_uploader("Drop PDF here for preflight", type=["pdf"], key="pf_upload", label_visibility="collapsed")
 
         if pf_uploaded:
@@ -2048,7 +2072,7 @@ elif page == "pixelation":
                     _cap = _html.escape(cap + " · " + _pos)
                     st.markdown(
                         '<img src="data:image/jpeg;base64,' + _b64img + '" style="width:100%;border-radius:4px;">'
-                        '<div style="font-size:0.75rem;color:#7f9bb5;text-align:center;margin:0.25rem 0 0.9rem 0;">'
+                        '<div style="font-size:0.75rem;color:#9e9e9e;text-align:center;margin:0.25rem 0 0.9rem 0;">'
                         + _cap + '</div>',
                         unsafe_allow_html=True)
             import io, zipfile

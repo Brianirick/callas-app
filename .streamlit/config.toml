@@ -3,3 +3,8 @@ fileWatcherType = "none"
 
 [theme]
 base = "dark"
+primaryColor = "#5351f3"
+backgroundColor = "#000000"
+secondaryBackgroundColor = "#191919"
+textColor = "#f2f2f2"
+font = "sans serif"

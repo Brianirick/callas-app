@@ -750,7 +750,7 @@ with st.sidebar:
 if "page" not in st.session_state:
     st.session_state.page = "run"
 
-nav1, nav2, nav3, nav_space = st.columns([1.2, 1.3, 1.5, 5])
+nav1, nav2, nav3, nav4, nav_space = st.columns([1.2, 1.3, 1.5, 1.6, 4])
 _cur = st.session_state.page
 with nav1:
     if st.button("▶  Run Profile", use_container_width=True, type="primary" if _cur=="run" else "secondary"):
@@ -763,6 +763,10 @@ with nav2:
 with nav3:
     if st.button("📋  Preflight Check", use_container_width=True, type="primary" if _cur=="preflight" else "secondary"):
         st.session_state.page = "preflight"
+        st.rerun()
+with nav4:
+    if st.button("🔍  Pixelation Check", use_container_width=True, type="primary" if _cur=="pixelation" else "secondary"):
+        st.session_state.page = "pixelation"
         st.rerun()
 
 st.markdown('<div style="border-bottom:2px solid rgba(59,130,246,0.4); margin:0.6rem 0 1.2rem 0;"></div>', unsafe_allow_html=True)
@@ -1967,3 +1971,94 @@ elif page == "preflight":
                             st.markdown('<div class="result-box">✅ File passed all preflight checks.</div>', unsafe_allow_html=True)
                     except Exception as e:
                         st.error(f"❌ {e}")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PAGE: PIXELATION CHECK
+# ══════════════════════════════════════════════════════════════════════════════
+elif page == "pixelation":
+    st.markdown("#### 🔍 Pixelation Check")
+    st.caption("Layered PDFs: exact effective ppi of every placed image (WARN / FAIL). "
+               "Flattened files: edge softness + blocky-pixel scan (REVIEW: you look at the crops and decide).")
+    px_c1, px_c2 = st.columns([1, 2])
+    with px_c1:
+        px_warn = st.number_input("WARN below (ppi)", 10, 300, 50, 5)
+        px_fail = st.number_input("FAIL below (ppi)", 5, 300, 35, 5)
+        px_width = st.number_input("Document width (in)", 0.0, 500.0, 0.0, 1.0,
+                                   help="Only needed for JPG/PNG/TIFF without a DPI tag. Leave 0 for PDFs.")
+        px_crop_in = st.number_input("Crop size (in)", 2.0, 20.0, 6.0, 1.0)
+        px_max = st.number_input("Max crops", 1, 40, 12, 1)
+    with px_c2:
+        px_up = st.file_uploader("Drop a PDF, JPG, PNG or TIFF", type=["pdf", "jpg", "jpeg", "png", "tif", "tiff"],
+                                 key="px_upload", label_visibility="collapsed")
+        if px_up:
+            st.markdown(f"**File:** `{px_up.name}`  |  **Size:** {px_up.size/1024/1024:.1f} MB")
+            if st.button("▶  Run Pixelation Check", use_container_width=True):
+                import io, zipfile, shutil
+                with st.spinner("Checking…"):
+                    px_dir = tempfile.mkdtemp(prefix="pixcheck_")
+                    try:
+                        import callas_api as _capi
+                        px_raw = os.path.join(px_dir, "in.bin")
+                        with open(px_raw, "wb") as _fh:
+                            _fh.write(px_up.getbuffer())
+                        info = _capi._pixel_analyze(px_raw, px_dir, float(px_width), float(px_warn), float(px_fail))
+                        crops = _capi._pixel_crops(px_raw, info, 100, float(px_crop_in), int(px_max))
+                        st.session_state.px_result = (info, [(n, d, r) for n, d, r in crops], px_up.name)
+                    except Exception as e:
+                        st.session_state.pop("px_result", None)
+                        st.error(f"❌ {getattr(e, 'detail', e)}")
+                    finally:
+                        shutil.rmtree(px_dir, True)
+
+    if st.session_state.get("px_result"):
+        info, crops, _name = st.session_state.px_result
+        st.divider()
+        _res = info["result"]
+        _msg = {"OK": ("result-box", "✅ No low-resolution or pixelation problems found."),
+                "REVIEW": ("warn-box", "👀 Needs a human look: check the crops below."),
+                "WARN": ("warn-box", "⚠️ Some art is below the WARN resolution."),
+                "FAIL": ("issue-box", "❌ Art below the FAIL resolution.")}[_res]
+        st.markdown(f'<div class="{_msg[0]}">{_msg[1]}</div>', unsafe_allow_html=True)
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Result", _res)
+        m2.metric("Mode", info["mode"])
+        m3.metric("Canvas ppi", info["canvas_ppi"] if info["canvas_ppi"] else "n/a")
+        if info.get("signals"):
+            m4.metric("Soft edges", f'{info["softness"]["share_soft"]*100:.0f}%',
+                      help="Share of strong edges 6+ px wide. About 55%+ means the art as a whole is soft/blurry.")
+            st.caption(f'Soft art: **{"yes" if info["signals"]["soft_art"] else "no"}**  ·  '
+                       f'Blocky areas found: **{info["signals"]["block_areas"]}**')
+        else:
+            m4.metric("Images flagged", len(info["findings"]))
+        if crops:
+            st.markdown("**Crops (actual size, 100%)**")
+            cols = st.columns(3)
+            for i, (n, data, r) in enumerate(crops):
+                with cols[i % 3]:
+                    cap = f'{n} · {r["level"]} · {r["source"]}'
+                    if r.get("eff_ppi"):
+                        cap += f' · {r["eff_ppi"]} ppi'
+                    if r.get("edge_width_in"):
+                        cap += f' · edge {r["edge_width_in"]} in'
+                    # inline data-URI (not st.image): Streamlit's temp media files go stale on rerun
+                    import base64, html as _html
+                    _b64img = base64.b64encode(data).decode()
+                    _pos = "at " + str(r["x_in"]) + ", " + str(r["y_in"]) + " in"
+                    _cap = _html.escape(cap + " · " + _pos)
+                    st.markdown(
+                        '<img src="data:image/jpeg;base64,' + _b64img + '" style="width:100%;border-radius:4px;">'
+                        '<div style="font-size:0.75rem;color:#7f9bb5;text-align:center;margin:0.25rem 0 0.9rem 0;">'
+                        + _cap + '</div>',
+                        unsafe_allow_html=True)
+            import io, zipfile
+            _zb = io.BytesIO()
+            with zipfile.ZipFile(_zb, "w", zipfile.ZIP_DEFLATED) as _z:
+                for n, data, r in crops:
+                    _z.writestr(n, data)
+                _z.writestr("report.json", json.dumps(dict(result=info["result"], mode=info["mode"],
+                                                          crops=[c[2] for c in crops]), indent=2))
+            st.download_button("⬇  Download crops (pic1.jpg, pic2.jpg …)", _zb.getvalue(),
+                               file_name="pixelation-crops.zip", mime="application/zip")
+        with st.expander("Full report"):
+            st.json({k: v for k, v in info.items() if k != "is_pdf"})

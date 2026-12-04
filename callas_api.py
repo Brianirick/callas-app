@@ -592,6 +592,49 @@ def pixelcheck(file: UploadFile = File(...), width_in: float = Form(0.0),
         shutil.rmtree(workdir, True)
 
 
+def _pixel_crops(raw: str, info: dict, dpi: int = 100, crop_in: float = 8.0, max_crops: int = 12):
+    """Actual-size JPEG crops of the flagged areas. Returns [(filename, jpeg_bytes, report_dict)]."""
+    import io
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None
+    order = {"FAIL": 0, "WARN": 1, "REVIEW": 2}
+    picks = sorted(info["findings"], key=lambda f: (order[f["level"]], -f["w_in"] * f["h_in"]))[:max_crops]
+    if info["is_pdf"]:
+        page = fitz.open(raw)[0]
+        pw, ph = page.rect.width / 72.0, page.rect.height / 72.0
+    else:
+        img = Image.open(raw).convert("RGB")
+        pw, ph = img.size[0] / info["canvas_ppi"], img.size[1] / info["canvas_ppi"]
+    out = []
+    for f in picks:
+        # crop window centred on the visible part of the finding
+        x0, y0 = max(f["x_in"], 0.0), max(f["y_in"], 0.0)
+        x1, y1 = min(f["x_in"] + f["w_in"], pw), min(f["y_in"] + f["h_in"], ph)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        cw, ch = min(x1 - x0, crop_in), min(y1 - y0, crop_in)
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        bx0 = min(max(cx - cw / 2, 0.0), pw - cw)
+        by0 = min(max(cy - ch / 2, 0.0), ph - ch)
+        if info["is_pdf"]:
+            clip = fitz.Rect(bx0 * 72, by0 * 72, (bx0 + cw) * 72, (by0 + ch) * 72)
+            pm = page.get_pixmap(dpi=dpi, clip=clip)
+            if pm.colorspace is not None and pm.colorspace.n != 3:
+                pm = fitz.Pixmap(fitz.csRGB, pm)
+            crop = Image.frombytes("RGB", (pm.width, pm.height), pm.samples)
+        else:
+            cp = info["canvas_ppi"]
+            crop = img.crop((int(bx0 * cp), int(by0 * cp), int((bx0 + cw) * cp), int((by0 + ch) * cp)))
+        jb = io.BytesIO()
+        crop.save(jb, "JPEG", quality=92)
+        name = f"pic{len(out) + 1}.jpg"
+        out.append((name, jb.getvalue(),
+                    dict(file=name, x_in=round(bx0, 2), y_in=round(by0, 2), w_in=round(cw, 2), h_in=round(ch, 2),
+                         eff_ppi=f.get("eff_ppi"), edge_width_in=f.get("edge_width_in"),
+                         level=f["level"], source=f["source"])))
+    return out
+
+
 @app.post("/pixelcrops", dependencies=[Depends(require_api_key)])
 def pixelcrops(file: UploadFile = File(...), width_in: float = Form(0.0),
                warn_ppi: float = Form(50.0), fail_ppi: float = Form(35.0),
@@ -601,52 +644,18 @@ def pixelcrops(file: UploadFile = File(...), width_in: float = Form(0.0),
     Same job as scrubbing the art at 100% in Photoshop and cropping the problem spots.
     """
     import io, zipfile
-    from PIL import Image
-    Image.MAX_IMAGE_PIXELS = None
     if not 20 <= dpi <= 300 or not 1 <= max_crops <= 40 or not 1 <= crop_in <= 30:
         raise HTTPException(400, "dpi 20..300, max_crops 1..40, crop_in 1..30")
     workdir, raw = _pixel_input(file, warn_ppi, fail_ppi)
     try:
         info = _pixel_analyze(raw, workdir, width_in, warn_ppi, fail_ppi)
-        order = {"FAIL": 0, "WARN": 1, "REVIEW": 2}
-        picks = sorted(info["findings"], key=lambda f: (order[f["level"]], -f["w_in"] * f["h_in"]))[:max_crops]
-        if info["is_pdf"]:
-            page = fitz.open(raw)[0]
-            pw, ph = page.rect.width / 72.0, page.rect.height / 72.0
-        else:
-            img = Image.open(raw).convert("RGB")
-            pw, ph = img.size[0] / info["canvas_ppi"], img.size[1] / info["canvas_ppi"]
+        crops = _pixel_crops(raw, info, dpi, crop_in, max_crops)
         buf = io.BytesIO()
-        report = []
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-            for n, f in enumerate(picks, 1):
-                # crop window centred on the visible part of the finding
-                x0, y0 = max(f["x_in"], 0.0), max(f["y_in"], 0.0)
-                x1, y1 = min(f["x_in"] + f["w_in"], pw), min(f["y_in"] + f["h_in"], ph)
-                if x1 <= x0 or y1 <= y0:
-                    continue
-                cw, ch = min(x1 - x0, crop_in), min(y1 - y0, crop_in)
-                cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-                bx0 = min(max(cx - cw / 2, 0.0), pw - cw)
-                by0 = min(max(cy - ch / 2, 0.0), ph - ch)
-                if info["is_pdf"]:
-                    clip = fitz.Rect(bx0 * 72, by0 * 72, (bx0 + cw) * 72, (by0 + ch) * 72)
-                    pm = page.get_pixmap(dpi=dpi, clip=clip)
-                    if pm.colorspace is not None and pm.colorspace.n != 3:
-                        pm = fitz.Pixmap(fitz.csRGB, pm)
-                    crop = Image.frombytes("RGB", (pm.width, pm.height), pm.samples)
-                else:
-                    cp = info["canvas_ppi"]
-                    crop = img.crop((int(bx0 * cp), int(by0 * cp), int((bx0 + cw) * cp), int((by0 + ch) * cp)))
-                jb = io.BytesIO()
-                crop.save(jb, "JPEG", quality=92)
-                name = f"pic{n}.jpg"
-                z.writestr(name, jb.getvalue())
-                report.append(dict(file=name, x_in=round(bx0, 2), y_in=round(by0, 2),
-                                   w_in=round(cw, 2), h_in=round(ch, 2), eff_ppi=f.get("eff_ppi"), edge_width_in=f.get("edge_width_in"),
-                                   level=f["level"], source=f["source"]))
+            for name, data, _ in crops:
+                z.writestr(name, data)
             z.writestr("report.json", json.dumps(dict(result=info["result"], mode=info["mode"],
-                                                      crops=report), indent=2))
+                                                      crops=[c[2] for c in crops]), indent=2))
         return Response(buf.getvalue(), media_type="application/zip",
                         headers={"Content-Disposition": 'attachment; filename="pixelation-crops.zip"',
                                  "X-Pixel-Result": info["result"]})

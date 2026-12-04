@@ -14,6 +14,7 @@ MIN_P, MAX_P = 1.7, 8.0
 TILE = 512
 MIN_ACTIVITY = 0.6
 MIN_SCORE = 150.0
+JPEG_GRID = (7.5, 8.5)        # period band of the JPEG 8x8 block grid: not pixelation
 
 
 def _period(profile):
@@ -31,6 +32,11 @@ def _period(profile):
     if not band.any():
         return None, 0.0
     idx = np.where(band)[0]
+    per = 1.0 / freqs[idx]
+    keep = ~((per >= JPEG_GRID[0]) & (per <= JPEG_GRID[1]))
+    if not keep.any():
+        return None, 0.0
+    idx = idx[keep]
     i = idx[np.argmax(spec[idx])]
     score = spec[i] / (np.median(spec[idx]) + 1e-9)
     return 1.0 / freqs[i], float(score)
@@ -48,6 +54,61 @@ def tile_block(g):
     if best[1] is None:
         return None
     return best[1], best[0]
+
+
+def _max_filter(a, k):
+    r = k // 2
+    p = np.pad(a, r, mode="edge")
+    h, w = a.shape
+    m = p[:, :w]
+    for dx in range(1, k):
+        m = np.maximum(m, p[:, dx:dx + w])
+    out = m[:h]
+    for dy in range(1, k):
+        out = np.maximum(out, m[dy:dy + h])
+    return out
+
+
+def tile_edge_widths(g):
+    """Widths (px) of strong edges in a gray tile: local contrast / gradient."""
+    gx = (g[1:-1, 2:] - g[1:-1, :-2]) / 2.0
+    gy = (g[2:, 1:-1] - g[:-2, 1:-1]) / 2.0
+    gm = np.hypot(gx, gy)
+    c = g[1:-1, 1:-1]
+    hi = _max_filter(g, 7)[1:-1, 1:-1]
+    lo = -_max_filter(-g, 7)[1:-1, 1:-1]
+    contrast = hi - lo
+    peak = gm >= 0.5 * _max_filter(gm, 5)
+    m = (contrast > 60) & peak & (gm > 10)
+    return contrast[m] / gm[m]
+
+
+SOFT_MIN_EDGES = 300          # edges needed before a tile is judged
+SOFT_TILE_PX = 6.0            # tile median edge width that counts as soft
+SOFT_FILE_SHARE = 0.55        # share of soft edges that makes a whole file "soft" (provisional)
+
+
+def softness(g, tile=500):
+    """File-level edge softness: share of sharp/soft edges plus the softest tiles."""
+    H, W = g.shape
+    widths, tiles = [], []
+    for y in range(0, H - tile + 1, tile):
+        for x in range(0, W - tile + 1, tile):
+            w = tile_edge_widths(g[y:y + tile, x:x + tile])
+            if len(w) >= SOFT_MIN_EDGES:
+                widths.append(w)
+                tiles.append((float(np.median(w)), x, y))
+    if not widths:
+        return None
+    allw = np.concatenate(widths)
+    tiles.sort(reverse=True)
+    return dict(edges=int(len(allw)),
+                median_px=round(float(np.median(allw)), 2),
+                share_sharp=round(float(np.mean(allw <= 3)), 3),
+                share_soft=round(float(np.mean(allw >= 6)), 3),
+                soft=bool(np.mean(allw >= 6) >= SOFT_FILE_SHARE),
+                softest=[dict(x=x, y=y, w=tile, h=tile, width_px=round(w, 1))
+                         for w, x, y in tiles[:8] if w >= SOFT_TILE_PX])
 
 
 def scan(path, canvas_ppi, warn_ppi=50.0, fail_ppi=35.0, tile=TILE):
@@ -71,7 +132,8 @@ def scan(path, canvas_ppi, warn_ppi=50.0, fail_ppi=35.0, tile=TILE):
                                     score=round(s, 1), eff_ppi=round(ppi, 1),
                                     level="FAIL" if ppi < fail_ppi else "WARN"))
     return dict(canvas_ppi=canvas_ppi, size=(W, H), tiles_judged=judged,
-                flagged=flagged, regions=merge_regions(flagged, tile))
+                flagged=flagged, regions=merge_regions(flagged, tile),
+                softness=softness(g))
 
 
 def merge_regions(flagged, tile=TILE, tol=0.12):

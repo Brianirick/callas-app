@@ -473,6 +473,7 @@ def _pixel_analyze(raw: str, workdir: str, width_in: float, warn_ppi: float, fai
     PDF with one page-size image, or a JPG/PNG/TIFF -> tile scan for blocky pixelation.
     That scan is only a screening tool (it can miss soft areas and flag busy textures),
     so its findings are REVIEW, never FAIL: Graphics looks and decides.
+    Two signals: block-scan (hard-edged pixelation) and softness (blurry, upscaled art).
     Positions are inches from the top-left of the page (or image).
     """
     import pixelation_check as pc
@@ -485,6 +486,7 @@ def _pixel_analyze(raw: str, workdir: str, width_in: float, warn_ppi: float, fai
         return "FAIL" if ppi < fail_ppi else ("WARN" if ppi < warn_ppi else "OK")
 
     findings, mode, canvas_ppi, scan_path = [], "", None, None
+    softness_out = None
     off_x = off_y = 0.0
     if is_pdf:
         doc = fitz.open(raw)
@@ -540,14 +542,29 @@ def _pixel_analyze(raw: str, workdir: str, width_in: float, warn_ppi: float, fai
         for g in res["regions"]:
             findings.append(dict(x_in=round(off_x + g["x"] / canvas_ppi, 2), y_in=round(off_y + g["y"] / canvas_ppi, 2),
                                  w_in=round(g["w"] / canvas_ppi, 2), h_in=round(g["h"] / canvas_ppi, 2),
-                                 eff_ppi=g["eff_ppi"], level="REVIEW", source="tile-scan"))
+                                 eff_ppi=g["eff_ppi"], level="REVIEW", source="block-scan"))
+        soft = res.get("softness")
+        if soft:
+            if soft["soft"]:
+                for t in soft["softest"]:
+                    findings.append(dict(x_in=round(off_x + t["x"] / canvas_ppi, 2), y_in=round(off_y + t["y"] / canvas_ppi, 2),
+                                         w_in=round(t["w"] / canvas_ppi, 2), h_in=round(t["h"] / canvas_ppi, 2),
+                                         edge_width_in=round(t["width_px"] / canvas_ppi, 3),
+                                         level="REVIEW", source="softness"))
+            softness_out = {k: soft[k] for k in ("edges", "median_px", "share_sharp", "share_soft", "soft")}
+            softness_out["median_edge_in"] = round(soft["median_px"] / canvas_ppi, 3)
     worst = "OK"
     for lv in ("FAIL", "WARN", "REVIEW"):
         if any(f["level"] == lv for f in findings):
             worst = lv
             break
+    signals = None
+    if softness_out is not None:
+        signals = {"soft_art": softness_out["soft"],
+                   "block_areas": sum(1 for f in findings if f["source"] == "block-scan")}
     return {"result": worst, "mode": mode, "is_pdf": is_pdf,
             "canvas_ppi": round(canvas_ppi, 1) if canvas_ppi else None,
+            "softness": softness_out, "signals": signals,
             "thresholds": {"warn_ppi": warn_ppi, "fail_ppi": fail_ppi},
             "findings": findings}
 
@@ -626,7 +643,7 @@ def pixelcrops(file: UploadFile = File(...), width_in: float = Form(0.0),
                 name = f"pic{n}.jpg"
                 z.writestr(name, jb.getvalue())
                 report.append(dict(file=name, x_in=round(bx0, 2), y_in=round(by0, 2),
-                                   w_in=round(cw, 2), h_in=round(ch, 2), eff_ppi=f["eff_ppi"],
+                                   w_in=round(cw, 2), h_in=round(ch, 2), eff_ppi=f.get("eff_ppi"), edge_width_in=f.get("edge_width_in"),
                                    level=f["level"], source=f["source"]))
             z.writestr("report.json", json.dumps(dict(result=info["result"], mode=info["mode"],
                                                       crops=report), indent=2))

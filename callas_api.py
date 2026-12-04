@@ -413,6 +413,97 @@ def jpeg(file: UploadFile = File(...), dpi: int = Form(72)):
     return _respond(paths[0], workdir, "image/jpeg")
 
 
+@app.post("/pixelcheck", dependencies=[Depends(require_api_key)])
+def pixelcheck(file: UploadFile = File(...), width_in: float = Form(0.0),
+               warn_ppi: float = Form(50.0), fail_ppi: float = Form(35.0)):
+    """Flag low-resolution / blocky artwork.
+
+    PDF with placed images -> exact effective ppi per image (layered files).
+    PDF with one page-size image, or a JPG/PNG/TIFF -> tile scan for blocky pixelation
+    (flattened files); needs the document width in inches (width_in) unless the PDF
+    page size or the file's DPI tag gives it. Positions are returned in inches from top-left.
+    """
+    import pixelation_check as pc
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None
+    if warn_ppi < fail_ppi:
+        raise HTTPException(400, "warn_ppi must be >= fail_ppi")
+    workdir = tempfile.mkdtemp(prefix="callas_")
+    try:
+        raw = os.path.join(workdir, "in.bin")
+        with open(raw, "wb") as fh:
+            shutil.copyfileobj(file.file, fh)
+        with open(raw, "rb") as fh:
+            is_pdf = fh.read(5) == b"%PDF-"
+
+        def level(ppi):
+            return "FAIL" if ppi < fail_ppi else ("WARN" if ppi < warn_ppi else "OK")
+
+        findings, mode, canvas_ppi = [], "", None
+        scan_path = None
+        if is_pdf:
+            doc = fitz.open(raw)
+            page = doc[0]
+            pw, ph = page.rect.width / 72.0, page.rect.height / 72.0
+            placed = []
+            for im in page.get_images(full=True):
+                for r in page.get_image_rects(im[0]):
+                    if r.width > 0 and r.height > 0:
+                        placed.append((im[0], im[2], im[3], r))
+            big = [t for t in placed if (t[3].width * t[3].height) / (page.rect.width * page.rect.height) >= 0.9]
+            if big and len(placed) == 1:
+                xref, pxw, pxh, r = big[0]
+                pm = fitz.Pixmap(doc, xref)
+                if pm.colorspace is not None and pm.colorspace.n >= 4:
+                    pm = fitz.Pixmap(fitz.csRGB, pm)
+                scan_path = os.path.join(workdir, "flat.png")
+                pm.save(scan_path)
+                width_in = width_in or r.width / 72.0
+                mode = "flattened-pdf"
+            else:
+                mode = "layered-pdf"
+                for xref, pxw, pxh, r in placed:
+                    w_in, h_in = r.width / 72.0, r.height / 72.0
+                    if w_in < 0.5 or h_in < 0.5:
+                        continue
+                    ppi = min(pxw / w_in, pxh / h_in)
+                    lv = level(ppi)
+                    if lv != "OK":
+                        findings.append(dict(x_in=round(r.x0 / 72.0, 2), y_in=round(r.y0 / 72.0, 2),
+                                             w_in=round(w_in, 2), h_in=round(h_in, 2),
+                                             eff_ppi=round(ppi, 1), level=lv, source="placed-image"))
+                canvas_ppi = None
+        else:
+            scan_path = raw
+            mode = "raster"
+            im = Image.open(raw)
+            if not width_in:
+                dpi = (im.info.get("dpi") or (0, 0))[0]
+                if dpi and dpi > 1:
+                    width_in = im.size[0] / float(dpi)
+        if scan_path:
+            if not width_in:
+                raise HTTPException(422, "width_in is required for flattened files without a usable DPI tag")
+            iw = Image.open(scan_path).size[0]
+            canvas_ppi = iw / width_in
+            res = pc.scan(scan_path, canvas_ppi, warn_ppi=warn_ppi, fail_ppi=fail_ppi)
+            for g in res["regions"]:
+                findings.append(dict(x_in=round(g["x"] / canvas_ppi, 2), y_in=round(g["y"] / canvas_ppi, 2),
+                                     w_in=round(g["w"] / canvas_ppi, 2), h_in=round(g["h"] / canvas_ppi, 2),
+                                     eff_ppi=g["eff_ppi"], level=g["level"], source="tile-scan"))
+        worst = "OK"
+        if any(f["level"] == "FAIL" for f in findings):
+            worst = "FAIL"
+        elif findings:
+            worst = "WARN"
+        return {"result": worst, "mode": mode,
+                "canvas_ppi": round(canvas_ppi, 1) if canvas_ppi else None,
+                "thresholds": {"warn_ppi": warn_ppi, "fail_ppi": fail_ppi},
+                "findings": findings}
+    finally:
+        shutil.rmtree(workdir, True)
+
+
 @app.post("/finish", dependencies=[Depends(require_api_key)])
 def finish(file: UploadFile = File(...), product: str = Form(...),
            order_name: str = Form(""), queue: str = Form(""), location: str = Form("")):

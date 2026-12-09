@@ -377,19 +377,6 @@ st.markdown("""
     .warn-box   { border-color: #ffb020 !important; background: rgba(255,176,32,0.09) !important; box-shadow: 0 0 24px rgba(255,176,32,0.14); }
     [data-testid="stAlert"] { border-radius: 14px !important; border-left: 4px solid currentColor !important; }
 
-    /* Ghosted car in the top-left of every page */
-    [data-testid="stElementContainer"]:has(.pf-bgcar) { height: 0 !important; min-height: 0 !important; margin: 0 !important; overflow: visible; }
-    .pf-bgcar { position: fixed; left: -3vw; top: -9vh; width: min(900px, 62vw); opacity: 0.36; z-index: -1; pointer-events: none; animation: pf-hover 7s ease-in-out infinite;
-        -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent 78%), linear-gradient(to right, #000 55%, transparent 100%); -webkit-mask-composite: source-in;
-        mask-image: linear-gradient(to bottom, #000 30%, transparent 78%), linear-gradient(to right, #000 55%, transparent 100%); mask-composite: intersect; }
-    [data-testid="stSidebar"] { background-color: #070707 !important; }
-    .pf-bgcar img { width: 100%; height: auto; display: block; user-select: none; }
-    @media (max-width: 900px) { .pf-bgcar { display: none; } }
-    @media (prefers-reduced-motion: reduce) { .pf-bgcar { animation: none !important; } }
-    @keyframes pf-hover { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
-    @keyframes pf-underglow { 0%,100% { opacity: .55; transform: scaleX(.92); } 50% { opacity: 1; transform: scaleX(1.05); } }
-    @keyframes pf-streak { to { stroke-dashoffset: -62; } }
-    @media (prefers-reduced-motion: reduce) { .pf-car, .pf-glow, .pf-speed line { animation: none !important; } }
 
     /* Gentle entrance for new cards and results */
     [data-testid="metric-container"], [data-testid="stExpander"], .step-card,
@@ -413,14 +400,6 @@ def _hero(kicker: str, lead: str, accent: str, tail: str, sub: str):
         f'<h1>{lead} <em class="pf-key" style="font-style:normal">{accent}</em>{tail}</h1><p class="pf-sub">{sub}</p></div>',
         unsafe_allow_html=True)
 
-
-def _bg_car():
-    """Ghosted car fixed to the top-left of every page (embedded WebP, no static serving needed)."""
-    try:
-        from delorean_bg import DELOREAN_WEBP_B64
-    except Exception:
-        return
-    st.markdown(f'<div class="pf-bgcar"><img src="data:image/webp;base64,{DELOREAN_WEBP_B64}" alt="" draggable="false"></div>', unsafe_allow_html=True)
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -965,7 +944,6 @@ with _nav_box:
             st.session_state.page = "pixelation"
             st.rerun()
 
-_bg_car()
 
 
 page = st.session_state.page

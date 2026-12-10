@@ -1,7 +1,7 @@
 {
   "type": "recipe",
   "name": "20ft Casita Gamble Tent",
-  "description": "Casita Gable A Tent 20ft (CAS-GAB-20), half size: 130.6x73 upload imposed onto two 45x117 sheets. Page 1 = front peak/valance + both front side valances, page 2 = back peak/valance + both back side valances",
+  "description": "Casita Gable A Tent 20ft (CAS-GAB-20), half size: 130.6x73 upload imposed onto two 45x117 sheets, then scaled 200% to 90x234. Page 1 = front peak/valance + both front side valances, page 2 = back peak/valance + both back side valances",
   "preflight": "75-75-75-100",
   "check_size": {
     "width_inch": 130.6,
@@ -10,6 +10,7 @@
   },
   "finishing": {
     "type": "impose",
+    "scale_percent": 200,
     "output_size_in": [
       45,
       117

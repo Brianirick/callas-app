@@ -3141,6 +3141,9 @@ def impose_panels(input_path: str, output_path: str, finishing: dict) -> None:
     Multi-sheet output: replace "panels" with "pages", one entry per output sheet:
       "pages": [ {"panels": [...]}, {"panels": [...]} ]
     Every sheet is imposed from the first page of the input and shares output_size_in.
+
+    Half-size products: add "scale_percent": 200.  run_recipe() scales the finished sheets
+    up as its very last step, so the panels AND the impose_cutpath stay at template size.
     """
     from pypdf import PdfReader, PdfWriter
     from pypdf.generic import (
@@ -3625,6 +3628,20 @@ def run_recipe(input_path: str, recipe: dict,
         stamp_order_block(tmp_finished, _tmp_ob, _otext,
                           x_pt=float(_ob.get("x_pt", 36)), y_pt=float(_ob.get("y_pt", 90)))
         tmp_finished = _tmp_ob
+
+    # ── 4e. Scale imposed sheets to production size ("scale_percent" on the impose) ──
+    # Last, so the cutpath, labels and barcode grow with the art.  Uses /UserUnit
+    # (see scale_pages), which keeps sheets over 200" legal.
+    _fin_cfg = finishing
+    if isinstance(_fin_cfg, str) and _fin_cfg and profiles_dir:
+        _fin_file = Path(profiles_dir) / f"{_fin_cfg}.json"
+        _fin_cfg = json.loads(_fin_file.read_text(encoding="utf-8")) if _fin_file.exists() else {}
+    if isinstance(_fin_cfg, dict) and _fin_cfg.get("type") == "impose" and _fin_cfg.get("scale_percent"):
+        _sc_pct = float(_fin_cfg["scale_percent"])
+        _step(f"🔍 Scaling finished sheets to {_sc_pct:g}%…")
+        _tmp_sc = tempfile.mktemp(suffix=".pdf")
+        scale_pages(tmp_finished, _tmp_sc, _sc_pct)
+        tmp_finished = _tmp_sc
 
     tmp_pf = _orig_pf_for_fin   # keep the clean preflighted file for proofs
     results["finished_pdf"]    = tmp_finished

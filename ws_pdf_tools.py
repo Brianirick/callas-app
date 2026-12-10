@@ -3137,6 +3137,10 @@ def impose_panels(input_path: str, output_path: str, finishing: dict) -> None:
       ]
     }
     All coordinates use PDF convention: y=0 at bottom, y increases upward.
+
+    Multi-sheet output: replace "panels" with "pages", one entry per output sheet:
+      "pages": [ {"panels": [...]}, {"panels": [...]} ]
+    Every sheet is imposed from the first page of the input and shares output_size_in.
     """
     from pypdf import PdfReader, PdfWriter
     from pypdf.generic import (
@@ -3146,7 +3150,9 @@ def impose_panels(input_path: str, output_path: str, finishing: dict) -> None:
     out_size = finishing.get("output_size_in", [90, 106])
     out_w_pt = out_size[0] * 72.0
     out_h_pt = out_size[1] * 72.0
-    panels   = finishing.get("panels", [])
+    sheets   = [pg.get("panels", []) for pg in (finishing.get("pages") or [])]
+    if not sheets:                                   # single-sheet profile (the usual case)
+        sheets = [finishing.get("panels", [])]
 
     reader = PdfReader(input_path)
     src_page = reader.pages[0]
@@ -3204,48 +3210,60 @@ def impose_panels(input_path: str, output_path: str, finishing: dict) -> None:
     # Draw order: profile list order — endcaps first, center last (on top).
     # For fitted throws, the center panel sits on top; endcaps show through
     # in the areas where the center panel's rotated crop has no content.
-    parts = []
-    for panel in panels:
-        sx, sy, sw, sh = [v * 72.0 for v in panel["src_in"]]
-        dx, dy, dw, dh = [v * 72.0 for v in panel["dst_in"]]
-        rotate = int(panel.get("rotate", 0))
+    # Extra sheets are new pages pointing at the same resources as the first one.
+    # (writer.add_page(out_page) would return the SAME page object, so every sheet
+    # would end up showing the last sheet's layout.)
+    sheet_pages = [out_page]
+    for _ in sheets[1:]:
+        extra = writer.add_blank_page(width=out_w_pt, height=out_h_pt)
+        for key in ("/Resources", "/Group"):
+            if key in out_page:
+                extra[NameObject(key)] = out_page.raw_get(key)
+        sheet_pages.append(extra)
 
-        if rotate == 0:
-            ss, ts = dw / sw, dh / sh
-            a, b, c, d = ss,   0.0, 0.0, ts
-            e, f       = dx - sx * ss,        dy - sy * ts
+    for sheet_page, sheet_panels in zip(sheet_pages, sheets):
+        parts = []
+        for panel in sheet_panels:
+            sx, sy, sw, sh = [v * 72.0 for v in panel["src_in"]]
+            dx, dy, dw, dh = [v * 72.0 for v in panel["dst_in"]]
+            rotate = int(panel.get("rotate", 0))
 
-        elif rotate == 270:       # 90° CW  (most common for fitted throws)
-            ss, ts = dw / sh, dh / sw
-            a, b, c, d = 0.0, -ts, ss, 0.0
-            e, f       = dx - sy * ss,         dy + (sx + sw) * ts
+            if rotate == 0:
+                ss, ts = dw / sw, dh / sh
+                a, b, c, d = ss,   0.0, 0.0, ts
+                e, f       = dx - sx * ss,        dy - sy * ts
 
-        elif rotate == 90:        # 90° CCW
-            ss, ts = dw / sh, dh / sw
-            a, b, c, d = 0.0,  ts, -ss, 0.0
-            e, f       = dx + (sy + sh) * ss,  dy - sx * ts
+            elif rotate == 270:       # 90° CW  (most common for fitted throws)
+                ss, ts = dw / sh, dh / sw
+                a, b, c, d = 0.0, -ts, ss, 0.0
+                e, f       = dx - sy * ss,         dy + (sx + sw) * ts
 
-        elif rotate == 180:
-            ss, ts = dw / sw, dh / sh
-            a, b, c, d = -ss, 0.0, 0.0, -ts
-            e, f       = dx + (sx + sw) * ss,  dy + (sy + sh) * ts
+            elif rotate == 90:        # 90° CCW
+                ss, ts = dw / sh, dh / sw
+                a, b, c, d = 0.0,  ts, -ss, 0.0
+                e, f       = dx + (sy + sh) * ss,  dy - sx * ts
 
-        else:                     # unsupported rotation — pass through as-is
-            ss, ts = dw / sw, dh / sh
-            a, b, c, d = ss,   0.0, 0.0, ts
-            e, f       = dx - sx * ss,         dy - sy * ts
+            elif rotate == 180:
+                ss, ts = dw / sw, dh / sh
+                a, b, c, d = -ss, 0.0, 0.0, -ts
+                e, f       = dx + (sx + sw) * ss,  dy + (sy + sh) * ts
 
-        header = (
-            f"q\n"
-            f"{dx:.4f} {dy:.4f} {dw:.4f} {dh:.4f} re W n\n"
-            f"{a:.6f} {b:.6f} {c:.6f} {d:.6f} {e:.4f} {f:.4f} cm\n"
-        ).encode()
-        parts.append(header + src_bytes + b"\nQ\n")
+            else:                     # unsupported rotation — pass through as-is
+                ss, ts = dw / sw, dh / sh
+                a, b, c, d = ss,   0.0, 0.0, ts
+                e, f       = dx - sx * ss,         dy - sy * ts
 
-    # ── Replace page /Contents with the imposed stream ────────────────────────
-    new_cs = DecodedStreamObject()
-    new_cs.set_data(b"".join(parts))
-    out_page[NameObject("/Contents")] = writer._add_object(new_cs)
+            header = (
+                f"q\n"
+                f"{dx:.4f} {dy:.4f} {dw:.4f} {dh:.4f} re W n\n"
+                f"{a:.6f} {b:.6f} {c:.6f} {d:.6f} {e:.4f} {f:.4f} cm\n"
+            ).encode()
+            parts.append(header + src_bytes + b"\nQ\n")
+
+        # ── Replace page /Contents with the imposed stream ────────────────────────
+        new_cs = DecodedStreamObject()
+        new_cs.set_data(b"".join(parts))
+        sheet_page[NameObject("/Contents")] = writer._add_object(new_cs)
 
     with open(output_path, "wb") as fh:
         writer.write(fh)

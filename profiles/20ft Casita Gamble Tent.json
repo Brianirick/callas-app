@@ -1,0 +1,129 @@
+{
+  "type": "recipe",
+  "name": "20ft Casita Gamble Tent",
+  "description": "Casita Gable A Tent 20ft (CAS-GAB-20), half size: 130.6x73 upload imposed onto two 45x117 sheets. Page 1 = front peak/valance + both front side valances, page 2 = back peak/valance + both back side valances",
+  "preflight": "75-75-75-100",
+  "check_size": {
+    "width_inch": 130.6,
+    "height_inch": 73.0,
+    "tolerance_inch": 1.0
+  },
+  "finishing": {
+    "type": "impose",
+    "output_size_in": [
+      45,
+      117
+    ],
+    "pages": [
+      {
+        "name": "front",
+        "panels": [
+          {
+            "name": "front",
+            "src_in": [
+              7.05,
+              0,
+              116.5,
+              36.5
+            ],
+            "dst_in": [
+              0.25,
+              0.25,
+              36.5,
+              116.5
+            ],
+            "rotate": 270
+          },
+          {
+            "name": "front left side",
+            "src_in": [
+              0,
+              3.75,
+              7,
+              32.75
+            ],
+            "dst_in": [
+              37.5,
+              83.25,
+              7,
+              32.75
+            ],
+            "rotate": 0
+          },
+          {
+            "name": "front right side",
+            "src_in": [
+              123.6,
+              3.75,
+              7,
+              32.75
+            ],
+            "dst_in": [
+              37.5,
+              48.5,
+              7,
+              32.75
+            ],
+            "rotate": 0
+          }
+        ]
+      },
+      {
+        "name": "back",
+        "panels": [
+          {
+            "name": "back",
+            "src_in": [
+              7.05,
+              36.5,
+              116.5,
+              36.5
+            ],
+            "dst_in": [
+              0.25,
+              0.25,
+              36.5,
+              116.5
+            ],
+            "rotate": 90
+          },
+          {
+            "name": "back left side",
+            "src_in": [
+              0,
+              36.5,
+              7,
+              32.75
+            ],
+            "dst_in": [
+              37.5,
+              48.5,
+              7,
+              32.75
+            ],
+            "rotate": 0
+          },
+          {
+            "name": "back right side",
+            "src_in": [
+              123.6,
+              36.5,
+              7,
+              32.75
+            ],
+            "dst_in": [
+              37.5,
+              83.25,
+              7,
+              32.75
+            ],
+            "rotate": 0
+          }
+        ]
+      }
+    ]
+  },
+  "overlay": "CAS-GAB-20_Template-overlay.pdf",
+  "cutpath": null,
+  "impose_cutpath": "CAS-GAB-20_Template_CP-IMPOSE.pdf"
+}

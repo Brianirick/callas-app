@@ -24,6 +24,29 @@ Image.MAX_IMAGE_PIXELS = None
 
 HERE = Path(__file__).resolve().parent
 ICC_NAME = "GRACoL2013_CRPC6.icc"
+FABRIC_ICC = "StretchPolyBlend.icc"       # drop the real fabric profile in ./color and it is used automatically
+MATERIALS = {"paper": "GRACoL 2013 - coated paper reference",
+             "stretch": "Stretch Poly Blend"}
+
+
+def find_material_icc(material: str):
+    """Real ICC for a material, or None. 'paper' is the GRACoL profile."""
+    if material == "stretch":
+        for cand in (os.environ.get("STRETCH_ICC", ""), str(HERE / "color" / FABRIC_ICC), str(HERE / FABRIC_ICC)):
+            if cand and os.path.isfile(cand):
+                return cand
+    return None
+
+
+def _fabric_look(img: Image.Image) -> Image.Image:
+    """DEMO approximation of dye on stretch poly until a measured profile exists: duller colors,
+    a fabric white that is not paper white, and blacks that do not go all the way down."""
+    a = np.asarray(img, dtype=np.float32)
+    lum = (a * np.array([0.299, 0.587, 0.114], dtype=np.float32)).sum(axis=2, keepdims=True)
+    a = lum + (a - lum) * 0.80
+    a = 14.0 + a / 255.0 * (236.0 - 14.0)
+    a *= np.array([1.0, 0.995, 0.975], dtype=np.float32)
+    return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
 
 
 # ───────────────────────────── ICC profile ─────────────────────────────
@@ -102,6 +125,50 @@ def _spot_names(cs) -> list[str]:
     return []
 
 
+def _spot_alt_lab(cs):
+    """(name, Lab) of a Separation's 100% tint from its alternate space, or None if it can't be read.
+    Handles Lab / DeviceRGB / CalRGB alternates with a type-2 tint function (what Illustrator writes)."""
+    try:
+        cs = _go(cs)
+        if not (isinstance(cs, list) and str(cs[0]) == "/Separation"):
+            return None
+        alt, fn = _go(cs[2]), _go(cs[3])
+        if int(fn.get("/FunctionType", -1)) != 2:
+            return None
+        c1 = [float(x) for x in fn["/C1"]]
+        head = str(alt[0]) if isinstance(alt, list) else str(alt)
+        if head == "/Lab" and len(c1) == 3:
+            return tuple(c1)
+        if head in ("/DeviceRGB", "/CalRGB") and len(c1) == 3:
+            im = Image.new("RGB", (1, 1), tuple(int(round(max(0, min(1, v)) * 255)) for v in c1))
+            lab = ImageCms.applyTransform(im, ImageCms.buildTransform(
+                ImageCms.createProfile("sRGB"), ImageCms.createProfile("LAB"), "RGB", "LAB"))
+            L, a, b = lab.getpixel((0, 0))
+            return (L * 100 / 255, a - 128, b - 128)
+    except Exception:
+        pass
+    return None
+
+
+GAMUT_CLOSE, GAMUT_OUT = 6.0, 15.0      # dE76 after a trip through the press profile
+
+
+def gamut_shift(lab, icc: str, intent: int = 1, bpc: bool = True) -> dict:
+    """How far a Lab color moves when printed in CMYK (Lab -> press CMYK -> Lab, dE76)."""
+    flags = ImageCms.Flags.BLACKPOINTCOMPENSATION if bpc else ImageCms.Flags.NONE
+    prof, labp = ImageCms.getOpenProfile(icc), ImageCms.createProfile("LAB")
+    t = ImageCms.buildTransform(labp, prof, "LAB", "CMYK", renderingIntent=intent, flags=flags)
+    b = ImageCms.buildTransform(prof, labp, "CMYK", "LAB", renderingIntent=intent, flags=flags)
+    L, a, bb = lab
+    q = lambda v: int(round(max(0, min(255, v))))
+    cm = ImageCms.applyTransform(Image.new("LAB", (1, 1), (q(L * 255 / 100), q(a + 128), q(bb + 128))), t)
+    L2, a2, b2 = ImageCms.applyTransform(cm, b).getpixel((0, 0))
+    L2, a2, b2 = L2 * 100 / 255, a2 - 128, b2 - 128
+    de = ((L - L2) ** 2 + (a - a2) ** 2 + (bb - b2) ** 2) ** 0.5
+    return dict(de=round(de, 1), cmyk=[round(v / 2.55) for v in cm.getpixel((0, 0))],
+                gamut="close" if de <= GAMUT_CLOSE else "slight" if de <= GAMUT_OUT else "out")
+
+
 _TOKEN = re.compile(
     rb"(?P<rgb>(?P<r>[-+]?\d*\.?\d+)\s+(?P<g>[-+]?\d*\.?\d+)\s+(?P<b>[-+]?\d*\.?\d+)\s+(?P<rgbop>rg|RG)(?![A-Za-z0-9*]))"
     rb"|(?P<gk>[-+]?\d*\.?\d+(?:\s+[-+]?\d*\.?\d+){0,3}\s+(?P<gkop>g|G|k|K)(?![A-Za-z0-9*]))"
@@ -173,6 +240,13 @@ def analyze(path: str) -> dict:
     res = dict(rgb_images=0, rgb_vector_ops=0, rgb_nonneutral_ops=0, rgb_shadings=0,
                pages_with_rgb=[], spots=[], pages=len(reader.pages), image_examples=[])
     spot_names: list[str] = []
+    spot_lab: dict = {}
+
+    def add_spots(cs):
+        names = _spot_names(cs)
+        spot_names.extend(names)
+        if len(names) == 1 and names[0] not in spot_lab:
+            spot_lab[names[0]] = _spot_alt_lab(cs)
     memo: dict[int, dict] = {}
 
     def merge(a, b):
@@ -192,7 +266,7 @@ def analyze(path: str) -> dict:
                 fam = _family(val)
                 csmap[str(key).lstrip("/")] = fam
                 if fam == "spot":
-                    spot_names.extend(_spot_names(val))
+                    add_spots(val)
         if data:
             s = _scan_stream(data, csmap)
             r["ops"] += s["ops"]
@@ -208,7 +282,7 @@ def analyze(path: str) -> dict:
                         continue
                     fam = _family(obj["/ColorSpace"]) if "/ColorSpace" in obj else "gray"
                     if fam == "spot" and "/ColorSpace" in obj:
-                        spot_names.extend(_spot_names(obj["/ColorSpace"]))
+                        add_spots(obj["/ColorSpace"])
                     if fam == "rgb":
                         r["images"] += 1
                         r["nonneutral"] += 1
@@ -236,7 +310,7 @@ def analyze(path: str) -> dict:
                         r["shadings"] += 1
                         r["nonneutral"] += 1
                     elif fam == "spot":
-                        spot_names.extend(_spot_names(o["/ColorSpace"]))
+                        add_spots(o["/ColorSpace"])
         pat = resources.get("/Pattern")
         if pat:
             for _, val in pat.get_object().items():
@@ -249,7 +323,7 @@ def analyze(path: str) -> dict:
                             r["shadings"] += 1
                             r["nonneutral"] += 1
                         elif fam == "spot":
-                            spot_names.extend(_spot_names(s["/ColorSpace"]))
+                            add_spots(s["/ColorSpace"])
                 elif str(o.get("/PatternType")) == "1":
                     merge(r, scan_resources(o.get("/Resources", resources), _safe_data(o), depth + 1))
         return r
@@ -277,12 +351,28 @@ def analyze(path: str) -> dict:
     else:
         res["rgb_level"] = "none"
 
+    gicc, gstand = find_icc()
     seen = set()
     for n in spot_names:
         if n in seen or n.lower() in ("none", "all"):
             continue
         seen.add(n)
-        res["spots"].append(dict(name=n, **classify_spot(n)))
+        sp = dict(name=n, **classify_spot(n))
+        lab = spot_lab.get(n)
+        if lab and sp["kind"] != "production" and gicc and not gstand:
+            try:
+                g = gamut_shift(lab, gicc)
+                sp.update(g, lab=[round(v, 1) for v in lab])
+                if sp["kind"] == "pantone" and sp["status"] == "ok":
+                    if g["gamut"] == "out":
+                        sp["status"] = "warn"
+                        sp["reason"] = ("Pantone coated, but outside what CMYK inks can print - "
+                                        "will look duller than on screen")
+                    elif g["gamut"] == "slight":
+                        sp["reason"] = "Pantone coated - close match with a slight shift"
+            except Exception:
+                pass
+        res["spots"].append(sp)
     res["pantone_issues"] = [s for s in res["spots"] if s["status"] == "warn"]
     return res
 
@@ -376,7 +466,7 @@ def render_page(path: str, page_no: int = 0, max_px: int = 1600) -> Image.Image:
 
 def preview(path: str, icc: str | None = None, page_no: int = 0, max_px: int = 1600,
             intent: int = 1, bpc: bool = True, noticeable: float = 8.0, strong: float = 20.0,
-            scope: str = "rgb") -> dict:
+            scope: str = "rgb", material: str = "paper") -> dict:
     """Simulated print: sRGB screen render -> GRACoL CMYK -> back to sRGB.
 
     scope 'rgb' (default): only the RGB artwork is simulated. Spot colors (Pantone C) and CMYK
@@ -388,12 +478,21 @@ def preview(path: str, icc: str | None = None, page_no: int = 0, max_px: int = 1
     the pct_ values are a share of the RGB area (scope 'rgb') or of the page ('page').
     """
     icc_path, standin = (icc, False) if icc else find_icc()
+    approx = False
+    if material == "stretch":
+        real = find_material_icc("stretch")
+        if real:
+            icc_path, standin = real, False
+        else:
+            approx = True              # GRACoL + fabric look (demo)
     if not icc_path:
         raise RuntimeError("No CMYK ICC profile found (put GRACoL2013_CRPC6.icc in the color folder)")
     big_px = max(max_px, 2800)
     im = render_page(path, page_no, big_px)
     to_cmyk, back, to_lab = _transforms(icc_path, intent, bpc)
     sim = ImageCms.applyTransform(ImageCms.applyTransform(im, to_cmyk), back)
+    if approx:
+        sim = _fabric_look(sim)
     if scope == "rgb":
         tmp = tempfile.mkdtemp(prefix="prevmask_")
         try:
@@ -447,7 +546,8 @@ def preview(path: str, icc: str | None = None, page_no: int = 0, max_px: int = 1
                pct_rgb_area=round(area * 100, 1),
                pct_noticeable=round(float(nm.sum() / denom * 100), 1),
                pct_strong=round(float(sm.sum() / denom * 100), 1),
-               mean_de=round(float(de[mask].mean()) if mask.any() else 0.0, 2), standin=standin)
+               mean_de=round(float(de[mask].mean()) if mask.any() else 0.0, 2), standin=standin,
+               material=material, approx=approx)
     if zoom:
         out["zoom_original"], out["zoom_printed"] = im.crop(zoom), printed.crop(zoom)
     return out
@@ -536,12 +636,20 @@ def customer_message(info: dict) -> dict | None:
             "on screen will never exactly match the printed result, but the CMYK version is much closer. "
             "You can convert to CMYK now and see new proofs, or continue with RGB and compare both."))
     bad = info.get("pantone_issues", [])
-    if bad:
-        names = ", ".join(s["name"] for s in bad)
+    dull = [x for x in bad if x.get("gamut") == "out" and x["kind"] == "pantone" and "coated, but" in x["reason"]]
+    other = [x for x in bad if x not in dull]
+    if other:
+        names = ", ".join(x["name"] for x in other)
         parts.append((
             "Some Pantone colors can't be matched closely",
             f"We can only come close to Pantone Coated (C) colors. Found: {names}. "
             "These will print as a CMYK approximation and may look noticeably different."))
+    if dull:
+        names = ", ".join(x["name"] for x in dull)
+        parts.append((
+            "Some Pantone colors are brighter than CMYK inks can print",
+            f"{names}: these are coated Pantones, but they sit outside the range our CMYK presses can reach. "
+            "They will print duller than they look on screen."))
     return dict(parts=parts) if parts else None
 
 

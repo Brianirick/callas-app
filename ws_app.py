@@ -279,14 +279,14 @@ st.markdown("""
 
     /* Neon green pop accent: main actions only (violet stays for headlines, labels, glow) */
     .stButton>button[kind="primary"], [data-testid="stFileUploaderDropzone"] button, .stDownloadButton>button[kind="primary"] {
-        background-color: #39ff14 !important; border-color: #39ff14 !important; color: #000 !important;
+        background-color: transparent !important; border: 1.5px solid #39ff14 !important; color: #39ff14 !important;
     }
-    .stButton>button[kind="primary"] p, [data-testid="stFileUploaderDropzone"] button *, .stDownloadButton>button[kind="primary"] p { color: #000 !important; }
-    .stButton>button[kind="primary"]:hover, [data-testid="stFileUploaderDropzone"] button:hover {
-        background-color: #7dff5e !important; border-color: #7dff5e !important; box-shadow: 0 0 0 6px rgba(57,255,20,0.18) !important;
+    .stButton>button[kind="primary"] p, [data-testid="stFileUploaderDropzone"] button *, .stDownloadButton>button[kind="primary"] p { color: #39ff14 !important; }
+    .stButton>button[kind="primary"]:hover, [data-testid="stFileUploaderDropzone"] button:hover, .stDownloadButton>button[kind="primary"]:hover {
+        background-color: rgba(57,255,20,0.12) !important; border-color: #7dff5e !important; box-shadow: 0 0 14px rgba(57,255,20,0.25) !important;
     }
-    .stTabs [aria-selected="true"] { background-color: #39ff14 !important; border-color: #39ff14 !important; color: #000 !important; box-shadow: 0 0 0 5px rgba(57,255,20,0.16) !important; }
-    .stTabs [aria-selected="true"] p { color: #000 !important; }
+    .stTabs [aria-selected="true"] { background-color: rgba(57,255,20,0.10) !important; border: 1.5px solid #39ff14 !important; color: #39ff14 !important; box-shadow: none !important; }
+    .stTabs [aria-selected="true"] p { color: #39ff14 !important; }
     /* nav pill keeps white active state */
     .st-key-nav .stButton>button[kind="primary"] { background-color: #ffffff !important; border-color: #ffffff !important; box-shadow: none !important; }
     .st-key-nav .stButton>button[kind="primary"] p { color: #000 !important; }
@@ -352,7 +352,7 @@ st.markdown("""
     }
     .stButton>button p, .stDownloadButton>button p { font-family: 'Orbitron', 'Inter', sans-serif !important; font-size: 0.7rem !important; font-weight: 600 !important; letter-spacing: 0.09em; text-transform: uppercase; }
     .st-key-nav .stButton>button, .st-key-nav .stButton>button p { font-size: 0.6rem !important; letter-spacing: 0.06em; }
-    .stButton>button[kind="primary"]:not(.x), [data-testid="stFileUploaderDropzone"] button { text-shadow: none; box-shadow: 0 0 18px rgba(57,255,20,0.35); }
+    .stButton>button[kind="primary"]:not(.x), [data-testid="stFileUploaderDropzone"] button { text-shadow: none; box-shadow: none; }
     .st-key-nav .stButton>button[kind="primary"] { box-shadow: 0 0 16px rgba(255,255,255,0.25) !important; }
     .pf-kicker, .pf-desc-k, .pf-row-k, .pf-pill { font-family: 'Orbitron', 'Inter', sans-serif; }
     .pf-hero h1 { font-family: 'Inter', sans-serif; }

@@ -40,19 +40,19 @@ def register(app, require_api_key, _save_upload, _respond):
 
     @app.post("/colorpreview", dependencies=[Depends(require_api_key)])
     def colorpreview(file: UploadFile = File(...), page: int = Form(1), max_px: int = Form(1600),
-                     intent: int = Form(1), bpc: bool = Form(True)):
+                     intent: int = Form(1), bpc: bool = Form(True), scope: str = Form("page")):
         """Zip: original.jpg (as uploaded, on screen), printed.jpg (GRACoL 2013 print simulation),
-        shift.jpg (heat map) + report.json. Screens never match ink exactly - printed.jpg is much closer."""
+        shift.jpg (heat map) + report.json. scope=page (default) simulates Pantone areas too; rgb = RGB art only. Screens never match ink exactly - printed.jpg is much closer."""
         import io, zipfile
         import color_check as cc
-        if not 200 <= max_px <= 4000 or intent not in (0, 1, 2, 3):
-            raise HTTPException(400, "max_px 200..4000, intent 0..3")
+        if not 200 <= max_px <= 4000 or intent not in (0, 1, 2, 3) or scope not in ("page", "rgb"):
+            raise HTTPException(400, "max_px 200..4000, intent 0..3, scope page|rgb")
         workdir, path = _color_input(file)
         try:
             n = len(fitz.open(path))
             if not 1 <= page <= n:
                 raise HTTPException(400, f"page 1..{n}")
-            p = cc.preview(path, page_no=page - 1, max_px=max_px, intent=intent, bpc=bpc)
+            p = cc.preview(path, page_no=page - 1, max_px=max_px, intent=intent, bpc=bpc, scope=scope)
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
                 for key, name in (("original", "original.jpg"), ("printed", "printed.jpg"), ("heat", "shift.jpg")):

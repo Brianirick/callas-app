@@ -135,3 +135,47 @@ def test_preview_rgb_scope_ignores_cmyk_areas(tmp_path):
     p = cc.preview(_pdf(tmp_path, b"0 1 0 rg 0 0 150 200 re f 0 1 0 0 k 150 0 150 200 re f"), max_px=300)
     assert 40 <= p["pct_rgb_area"] <= 60
     assert p["pct_strong"] > 90
+
+
+def _lab_sep(pdf, name, lab):
+    fn = Dictionary(FunctionType=2, Domain=[0, 1], C0=[100, 0, 0], C1=lab, N=1)
+    return Array([Name.Separation, Name("/" + name), Array([Name.Lab, Dictionary(WhitePoint=[0.9642, 1, 0.8249], Range=[-128, 127, -128, 127])]), fn])
+
+
+def test_spot_gamut(tmp_path):
+    pdf = pikepdf.new()
+    pdf.add_blank_page(page_size=(300, 200))
+    pg = pdf.pages[0]
+    pg.Resources = Dictionary(ColorSpace=Dictionary({
+        "/A": _lab_sep(pdf, "PANTONE 2428 C", [65.5, 29.1, 61.0]),
+        "/B": _lab_sep(pdf, "PANTONE Reflex Blue C", [14.9, 31.9, -67.1])}))
+    pg.Contents = pdf.make_stream(b"/A cs 1 scn 0 0 5 5 re f /B cs 1 scn 9 9 5 5 re f")
+    p = tmp_path / "g.pdf"
+    pdf.save(p)
+    a = cc.analyze(str(p))
+    by = {s["name"]: s for s in a["spots"]}
+    if cc.find_icc()[1]:
+        pytest.skip("needs the real GRACoL profile")
+    assert by["PANTONE 2428 C"]["gamut"] == "close" and by["PANTONE 2428 C"]["status"] == "ok"
+    assert by["PANTONE Reflex Blue C"]["gamut"] == "out" and by["PANTONE Reflex Blue C"]["status"] == "warn"
+    assert "duller" in cc.customer_message(a)["parts"][-1][1]
+
+
+def test_preview_page_scope_shifts_spots(tmp_path):
+    pdf = pikepdf.new()
+    pdf.add_blank_page(page_size=(300, 200))
+    pg = pdf.pages[0]
+    pg.Resources = Dictionary(ColorSpace=Dictionary({"/B": _lab_sep(pdf, "PANTONE Reflex Blue C", [14.9, 31.9, -67.1])}))
+    pg.Contents = pdf.make_stream(b"/B cs 1 scn 0 0 300 200 re f")
+    p = str(tmp_path / "s.pdf")
+    pdf.save(p)
+    assert cc.preview(p, max_px=200, scope="rgb")["pct_strong"] == 0
+    assert cc.preview(p, max_px=200, scope="page")["pct_noticeable"] > 90
+
+
+def test_stretch_material_is_duller_than_paper(tmp_path):
+    src = _pdf(tmp_path, b"0 0 1 0 k 0 0 300 200 re f")
+    a = cc.preview(src, max_px=100, scope="page", material="paper")
+    b = cc.preview(src, max_px=100, scope="page", material="stretch")
+    assert b["approx"] and not a["approx"]
+    assert b["mean_de"] > a["mean_de"]

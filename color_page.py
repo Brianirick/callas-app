@@ -32,7 +32,7 @@ def _reset():
     old = st.session_state.pop("cc_dir", None)
     if old:
         shutil.rmtree(old, True)
-    for k in ("cc_info", "cc_prev", "cc_conv", "cc_conv_info", "cc_conv_after", "cc_choice"):
+    for k in ("cc_info", "cc_prev", "cc_prev_args", "cc_conv", "cc_conv_info", "cc_conv_after", "cc_choice"):
         st.session_state.pop(k, None)
 
 
@@ -57,6 +57,10 @@ def render(_hero):
                                                      2: "Saturation", 3: "Absolute colorimetric"}[v],
                               help="Relative colorimetric + black point compensation matches Adobe's default.")
         bpc = st.checkbox("Black point compensation", True)
+        material = st.selectbox("Print on", list(cc.MATERIALS), format_func=lambda k: cc.MATERIALS[k],
+                                help="Switches the print simulation between materials. Stretch Poly Blend uses the "
+                                     "measured ICC profile once StretchPolyBlend.icc is in the color folder; until then "
+                                     "it is a demo approximation.")
         prev_px = st.select_slider("Preview size (px)", [800, 1200, 1600, 2400], value=1600)
     with c2:
         up = st.file_uploader("Drop a customer PDF", type=["pdf"], key="cc_upload",
@@ -77,7 +81,9 @@ def render(_hero):
                         st.session_state.cc_src = src
                         st.session_state.cc_name = up.name
                         if info["rgb_level"] == "rgb":
-                            st.session_state.cc_prev = cc.preview(src, icc, 0, int(prev_px), intent, bpc)
+                            st.session_state.cc_prev_args = (icc, int(prev_px), intent, bpc)
+                            st.session_state.cc_prev = {f"page|{material}": cc.preview(
+                                src, icc, 0, int(prev_px), intent, bpc, scope="page", material=material)}
                 except Exception as e:
                     _reset()
                     st.error(f"❌ {e}")
@@ -109,9 +115,9 @@ def render(_hero):
                         unsafe_allow_html=True)
 
     # ── choice + comparison ─────────────────────────────────────────────
-    prev = st.session_state.get("cc_prev")
-    if lvl == "rgb" and prev:
-        if prev["standin"]:
+    prevs = st.session_state.get("cc_prev")
+    if lvl == "rgb" and prevs:
+        if next(iter(prevs.values()))["standin"]:
             st.warning("Preview uses the stand-in profile - not GRACoL yet.")
         b1, b2 = st.columns(2)
         with b1:
@@ -134,24 +140,44 @@ def render(_hero):
         choice = st.session_state.get("cc_choice")
         if choice == "compare" or st.session_state.get("cc_conv"):
             st.markdown("#### Screen vs. press")
+            mode = st.radio("Simulate", ["Whole page (RGB + Pantone colors)", "RGB artwork only"],
+                            horizontal=True, key="cc_scope",
+                            help="Photoshop's CMYK conversion changes Pantone colors too, so 'Whole page' matches it. "
+                                 "'RGB artwork only' shows Pantone and CMYK areas as uploaded.")
+            scope = "page" if mode.startswith("Whole") else "rgb"
+            pk = f"{scope}|{material}"
+            if pk not in prevs:
+                a_icc, a_px, a_int, a_bpc = st.session_state.cc_prev_args
+                with st.spinner("Simulating print…"):
+                    prevs[pk] = cc.preview(st.session_state.cc_src, a_icc, 0, a_px, a_int, a_bpc,
+                                           scope=scope, material=material)
+            prev = prevs[pk]
+            mlabel = cc.MATERIALS[material] if material == "stretch" else "GRACoL 2013 CMYK"
+            if prev.get("approx"):
+                st.info("Stretch Poly Blend is a demo approximation (GRACoL plus a fabric look). Add the measured "
+                        "StretchPolyBlend.icc to the color folder for the real simulation.")
             l, r = st.columns(2)
             with l:
                 _img(prev["original"], "As uploaded (RGB) - how it looks on a screen")
             with r:
-                _img(prev["printed"], "As it will print - GRACoL 2013 CMYK simulation")
-            st.markdown(
-                f'<div class="info-box">RGB artwork covers about <b>{prev["pct_rgb_area"]}%</b> of this page. '
-                f'Of that, <b>{prev["pct_noticeable"]}%</b> shifts noticeably and <b>{prev["pct_strong"]}%</b> '
-                f'shifts strongly when printed. Pantone coated and CMYK areas are shown as-is. Nothing on a '
-                f'screen will match the printed result exactly, but the CMYK version is much closer.</div>',
-                unsafe_allow_html=True)
+                _img(prev["printed"], f"As it will print - {mlabel} simulation")
+            if scope == "page":
+                txt = (f'Across the whole page, <b>{prev["pct_noticeable"]}%</b> shifts noticeably and '
+                       f'<b>{prev["pct_strong"]}%</b> shifts strongly when printed (RGB art and Pantone colors '
+                       f'both converted to GRACoL CMYK).')
+            else:
+                txt = (f'RGB artwork covers about <b>{prev["pct_rgb_area"]}%</b> of this page. Of that, '
+                       f'<b>{prev["pct_noticeable"]}%</b> shifts noticeably and <b>{prev["pct_strong"]}%</b> shifts '
+                       f'strongly when printed. Pantone and CMYK areas are shown as uploaded.')
+            st.markdown(f'<div class="info-box">{txt} Nothing on a screen will match the printed result '
+                        f'exactly, but the CMYK version is much closer.</div>', unsafe_allow_html=True)
             if prev.get("zoom_original") is not None:
-                st.markdown("**Zoom: the RGB area that shifts most**")
+                st.markdown("**Zoom: the area that shifts most**")
                 zl, zr = st.columns(2)
                 with zl:
                     _img(prev["zoom_original"], "As uploaded (RGB, screen)")
                 with zr:
-                    _img(prev["zoom_printed"], "As it will print (GRACoL 2013)")
+                    _img(prev["zoom_printed"], f"As it will print ({mlabel})")
             with st.expander("Where the colors shift (orange = noticeable, red = strong)"):
                 _img(prev["heat"], "Shift map")
 
@@ -181,6 +207,8 @@ def render(_hero):
         st.markdown("#### Spot colors")
         for s in info["spots"]:
             icon = {"ok": "✅", "warn": "⚠️", "info": "ℹ️"}[s["status"]]
-            st.markdown(f"{icon}  **{s['name']}** - {s['reason']}")
+            tag = {"close": "🟢 close match", "slight": "🟡 slight shift", "out": "🔴 out of gamut"}.get(s.get("gamut"), "")
+            extra = f"  `{tag} · shift ΔE {s['de']}`" if tag else ""
+            st.markdown(f"{icon}  **{s['name']}** - {s['reason']}{extra}")
     with st.expander("Full report"):
         st.json({k: v for k, v in info.items() if k != "image_examples"})

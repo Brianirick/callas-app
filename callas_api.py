@@ -679,6 +679,11 @@ def pixelcrops(file: UploadFile = File(...), width_in: float = Form(0.0),
         shutil.rmtree(workdir, True)
 
 
+# ── RGB / Pantone colour check: /colorcheck, /colorpreview, /tocmyk (see color_api.py) ──
+import color_api
+color_api.register(app, require_api_key, _save_upload, _respond)
+
+
 @app.post("/finish", dependencies=[Depends(require_api_key)])
 def finish(file: UploadFile = File(...), product: str = Form(...),
            order_name: str = Form(""), queue: str = Form(""), location: str = Form(""),

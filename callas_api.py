@@ -683,6 +683,10 @@ def pixelcrops(file: UploadFile = File(...), width_in: float = Form(0.0),
 import color_api
 color_api.register(app, require_api_key, _save_upload, _respond)
 
+# ── Scale-to-fit: /fitcheck, /fit (see fit_api.py) ──
+import fit_api
+fit_api.register(app, require_api_key, _save_upload, _respond)
+
 
 @app.post("/finish", dependencies=[Depends(require_api_key)])
 def finish(file: UploadFile = File(...), product: str = Form(...),

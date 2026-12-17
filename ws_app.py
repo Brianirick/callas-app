@@ -228,7 +228,7 @@ st.markdown("""
     .main .block-container { max-width: 1200px; margin: 0 auto; padding-top: 1rem; }
 
     /* Floating nav pill: wordmark + page buttons in one graphite pill */
-    .st-key-nav { max-width: 980px; margin: 0 auto; background: #191919; border-radius: 99px; padding: 6px 12px;
+    .st-key-nav { max-width: 1120px; margin: 0 auto; background: #191919; border-radius: 99px; padding: 6px 12px;
         box-shadow: 0 10px 24px rgba(83,81,243,0.30); }
     .st-key-nav [data-testid="stHorizontalBlock"] { gap: 4px; align-items: center; }
     .st-key-nav .stButton>button {
@@ -925,7 +925,7 @@ try:
 except TypeError:            # older Streamlit without container keys: plain container, no pill
     _nav_box = st.container()
 with _nav_box:
-    nav0, nav1, nav2, nav3, nav4, nav5 = st.columns([0.85, 1.2, 1.25, 1.35, 1.45, 1.2])
+    nav0, nav1, nav2, nav3, nav4, nav5, nav6 = st.columns([0.8, 1.1, 1.15, 1.25, 1.35, 1.1, 1.3])
     with nav0:
         st.markdown('<div style="font-size:0.85rem;font-weight:700;letter-spacing:-0.3px;padding:0 0 0 0.9rem;margin-top:-0.45rem;line-height:2.4;">PreFlow</div>', unsafe_allow_html=True)
     with nav1:
@@ -947,6 +947,10 @@ with _nav_box:
     with nav5:
         if st.button("🎨  Color Check", use_container_width=True, type="primary" if _cur=="color" else "secondary"):
             st.session_state.page = "color"
+            st.rerun()
+    with nav6:
+        if st.button("📐  Fit to Template", use_container_width=True, type="primary" if _cur=="fit" else "secondary"):
+            st.session_state.page = "fit"
             st.rerun()
 
 
@@ -2265,3 +2269,11 @@ elif page == "pixelation":
 elif page == "color":
     import color_page
     color_page.render(_hero)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PAGE: FIT TO TEMPLATE (scale a slightly small file up, keeping the safe area)
+# ══════════════════════════════════════════════════════════════════════════════
+elif page == "fit":
+    import fit_page
+    fit_page.render(_hero, PROFILES_DIR, lambda name: fetch_pdf_from_s3(name, "overlay"))

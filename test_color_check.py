@@ -179,3 +179,24 @@ def test_stretch_material_is_duller_than_paper(tmp_path):
     b = cc.preview(src, max_px=100, scope="page", material="stretch")
     assert b["approx"] and not a["approx"]
     assert b["mean_de"] > a["mean_de"]
+
+
+def test_install_profile_from_pmm(tmp_path, monkeypatch):
+    import io, zipfile
+    icc = open(cc.find_icc()[0], "rb").read()
+    if not cc._icc_ok(icc):
+        pytest.skip("needs the real GRACoL profile")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("Visual Match > X.icc", icc)
+        z.writestr("VISU CMYK - test.icc", icc)
+        z.writestr("PrinterCalibration.xml", "<PrinterCalibration><Media>** Fabric **</Media><Mode>m</Mode>"
+                   "<Times><Modification>2026-10-09T00:00:00</Modification></Times></PrinterCalibration>")
+    monkeypatch.setattr(cc, "HERE", tmp_path)
+    m = cc.install_material_profile(buf.getvalue(), "x.pmm")
+    assert m["media"] == "Fabric" and m["source_entry"].startswith("VISU")
+    assert cc.find_material_icc("stretch")
+    cc.install_material_profile(buf.getvalue(), "y.pmm")          # second install archives the first
+    assert len(list((tmp_path / "color" / "archive").glob("*.icc"))) == 1
+    with pytest.raises(ValueError):
+        cc.install_material_profile(b"junk" * 100, "bad")

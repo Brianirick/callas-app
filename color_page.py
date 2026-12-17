@@ -61,6 +61,21 @@ def render(_hero):
                                 help="Switches the print simulation between materials. Stretch Poly Blend uses the "
                                      "measured ICC profile once StretchPolyBlend.icc is in the color folder; until then "
                                      "it is a demo approximation.")
+        if material == "stretch":
+            mi = cc.material_profile_info()
+            if mi:
+                st.success("Measured profile: " + (mi.get("media") or "Stretch Poly Blend")
+                           + (f" - calibrated {mi['modified']}" if mi.get("modified") else ""))
+            with st.expander("Update fabric profile"):
+                st.caption("Upload a new PrintFactory .pmm (or a CMYK printer .icc). The current profile is archived.")
+                newp = st.file_uploader("New profile", key="cc_newprofile", label_visibility="collapsed")
+                if newp and st.button("Install profile", key="cc_install"):
+                    try:
+                        m = cc.install_material_profile(newp.getvalue(), newp.name)
+                        st.session_state.pop("cc_prev", None)
+                        st.success("Installed " + (m.get("media") or newp.name) + ". Run Color Check again.")
+                    except Exception as e:
+                        st.error(f"❌ {e}")
         prev_px = st.select_slider("Preview size (px)", [800, 1200, 1600, 2400], value=1600)
     with c2:
         up = st.file_uploader("Drop a customer PDF", type=["pdf"], key="cc_upload",
@@ -154,8 +169,8 @@ def render(_hero):
             prev = prevs[pk]
             mlabel = cc.MATERIALS[material] if material == "stretch" else "GRACoL 2013 CMYK"
             if prev.get("approx"):
-                st.info("Stretch Poly Blend is a demo approximation (GRACoL plus a fabric look). Add the measured "
-                        "StretchPolyBlend.icc to the color folder for the real simulation.")
+                st.info("Stretch Poly Blend is a demo approximation (GRACoL plus a fabric look). Upload the PrintFactory "
+                        "PMM under 'Update fabric profile' for the real simulation.")
             l, r = st.columns(2)
             with l:
                 _img(prev["original"], "As uploaded (RGB) - how it looks on a screen")

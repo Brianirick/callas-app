@@ -38,6 +38,81 @@ def find_material_icc(material: str):
     return None
 
 
+def _color_dir() -> Path:
+    d = HERE / "color"
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def _icc_ok(b: bytes) -> bool:
+    return len(b) > 128 and b[36:40] == b"acsp" and b[12:16] == b"prtr" and b[16:20] == b"CMYK"
+
+
+def _icc_from_pmm(data: bytes) -> tuple[bytes, dict]:
+    """PrintFactory .pmm is a zip. The printer profile is the CMYK 'prtr' ICC inside it (the
+    'Visual Match >' files are DeviceLinks and are skipped). Also reads media/mode/dates from the XML."""
+    import io, zipfile
+    z = zipfile.ZipFile(io.BytesIO(data))
+    cands = []
+    for n in z.namelist():
+        if not n.lower().endswith(".icc") or n.startswith("Visual Match"):
+            continue
+        b = z.read(n)
+        if _icc_ok(b):
+            cands.append((n, b))
+    if not cands:
+        raise ValueError("No CMYK printer profile (ICC) found inside this PMM")
+    cands.sort(key=lambda t: (not t[0].startswith("VISU"), "reduction" in t[0].lower() or "%" in t[0], len(t[0])))
+    meta = dict(source_entry=cands[0][0])
+    try:
+        import xml.etree.ElementTree as ET
+        x = ET.fromstring(z.read("PrinterCalibration.xml"))
+        meta.update(media=(x.findtext("Media") or "").strip("* ").strip(), mode=x.findtext("Mode"),
+                    modified=(x.findtext("Times/Modification") or "")[:10])
+    except Exception:
+        pass
+    return cands[0][1], meta
+
+
+def install_material_profile(data: bytes, filename: str = "") -> dict:
+    """Replace the Stretch Poly Blend profile from an uploaded .pmm or .icc. The old one is archived."""
+    import datetime, json, shutil as _sh
+    meta = dict(uploaded_as=filename)
+    if data[:2] == b"PK":
+        icc, m = _icc_from_pmm(data)
+        meta.update(m)
+    elif _icc_ok(data):
+        icc = data
+    else:
+        raise ValueError("Not a PMM or a CMYK printer ICC profile")
+    d = _color_dir()
+    cur, side = d / FABRIC_ICC, d / "StretchPolyBlend.json"
+    if cur.exists():
+        arch = d / "archive"
+        arch.mkdir(exist_ok=True)
+        stamp = datetime.datetime.fromtimestamp(cur.stat().st_mtime).strftime("%Y%m%d-%H%M%S")
+        _sh.copy2(cur, arch / f"StretchPolyBlend_{stamp}.icc")
+    cur.write_bytes(icc)
+    meta["installed"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    side.write_text(json.dumps(meta, indent=2))
+    return meta
+
+
+def material_profile_info() -> dict | None:
+    import json
+    p = find_material_icc("stretch")
+    if not p:
+        return None
+    info = dict(path=p)
+    side = Path(p).with_suffix(".json")
+    if side.exists():
+        try:
+            info.update(json.loads(side.read_text()))
+        except Exception:
+            pass
+    return info
+
+
 def _fabric_look(img: Image.Image) -> Image.Image:
     """DEMO approximation of dye on stretch poly until a measured profile exists: duller colors,
     a fabric white that is not paper white, and blacks that do not go all the way down."""

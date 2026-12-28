@@ -246,12 +246,15 @@ def outline(im, boxes, color=(57, 255, 20)):
 def crop(im, box, pad=0.12):
     x0, y0, x1, y1 = box
     p = int(max(x1 - x0, y1 - y0) * pad)
-    return im.crop((max(0, x0 - p), max(0, y0 - p), min(im.width, x1 + p), min(im.height, y1 + p)))
+    c = im.crop((max(0, x0 - p), max(0, y0 - p), min(im.width, x1 + p), min(im.height, y1 + p)))
+    k = 1000 / c.width                     # small areas are enlarged so the close-up fills its column
+    return c.resize((1000, max(1, round(c.height * k))), Image.LANCZOS) if k > 1 else c
 
 
 def check(original, production):
     A, B = describe(original), describe(production)
     faults, notes, rows, log = [], [], [], []
+    broken, fixable = 0, True
     if A['media'] != B['media']:
         notes.append(f'Page size changed: {A["media"][2:]} in to {B["media"][2:]} in.')
     gone, new = sorted(set(A['spots']) - set(B['spots'])), sorted(set(B['spots']) - set(A['spots']))
@@ -275,7 +278,12 @@ def check(original, production):
             notes.append(f'Image {im[0]} has no match in production.')
             continue
         left.remove(hit)
+        n0 = len(log)
         compare_images(im, hit, log, rows)
+        if any('FAULT' in x for x in log[n0:]):
+            broken += 1
+            same = (int(hit[1].Width), int(hit[1].Height)) == size
+            fixable = fixable and same
     for x in log:
         if x.strip().startswith('FAULT'):
             t = x.strip()[5:].strip()
@@ -293,9 +301,46 @@ def check(original, production):
     if A['pages'] > 1 or B['pages'] > 1:
         notes.append('Only page 1 was compared.')
     status = 'fault' if faults else 'review' if (boxes or not aligned) else 'match'
-    return dict(status=status, faults=faults, notes=notes, risks=risks, rows=rows, boxes=boxes, log=log,
+    return dict(status=status, fixable=bool(broken) and fixable and aligned, faults=faults, notes=notes, risks=risks, rows=rows, boxes=boxes, log=log,
                 original_img=a, production_img=b,
                 spots=(sorted(A['spots']), sorted(B['spots'])), size=(A['media'], B['media']))
+
+
+def make_fixed(original, production, out):
+    """Write `out`: the production PDF with the customer's own image data put back in the damaged images.
+
+    Everything else in the production file (cut path, page size) stays. The result is checked against the
+    original before it is offered; returns (ok, message).
+    """
+    A, B = describe(original), describe(production)
+    left, done = list(B['images']), 0
+    for im in A['images']:
+        size = (int(im[1].Width), int(im[1].Height))
+        hit = next((x for x in left if (int(x[1].Width), int(x[1].Height)) == size), None)
+        if hit is None:
+            continue
+        left.remove(hit)
+        log = []
+        compare_images(im, hit, log, [])
+        if not any('FAULT' in x for x in log):
+            continue
+        src, dst = B['pdf'].copy_foreign(im[1]), hit[1]
+        dst.write(src.read_raw_bytes(), filter=src.get('/Filter'), decode_parms=src.get('/DecodeParms'))
+        for k in ('/ColorSpace', '/BitsPerComponent', '/Decode', '/Intent', '/SMask', '/Mask'):
+            if k in src:
+                dst[k] = src[k]
+            elif k in dst:
+                del dst[k]
+        done += 1
+    if not done:
+        return False, 'There was no damaged image to replace.'
+    B['pdf'].save(out)
+    r = check(original, out)
+    lost = set(B['spots']) - set(r['spots'][1])
+    if r['faults'] or r['boxes'] or lost or r['size'][1] != B['media']:
+        os.remove(out)
+        return False, 'The repaired file did not pass its own check, so it is not offered. Run the original through the process again.'
+    return True, 'The repaired file was compared with the original again and the artwork matches.'
 
 
 def read_profile(data):

@@ -30,7 +30,7 @@ def _uri(im, quality=88):
 
 
 def _pic(im, caption):
-    st.markdown(f'<img src="{_uri(im)}" style="width:100%;border-radius:6px;">'
+    st.markdown(f'<img src="{_uri(im)}" style="display:block;width:100%;height:auto;object-fit:contain;border-radius:6px;">'
                 f'<div style="font-size:0.78rem;color:#9e9e9e;text-align:center;margin:0.3rem 0 0.8rem 0;">{html.escape(caption)}</div>',
                 unsafe_allow_html=True)
 
@@ -52,6 +52,7 @@ def render(_hero):
     sig = (up_a.file_id, up_b.file_id) if up_a and up_b else None
     if st.button("▶  Compare files", type="primary", use_container_width=True, disabled=not sig):
         st.session_state.pop("rp_res", None)
+        st.session_state.pop("rp_fixed", None)
         d = tempfile.mkdtemp(prefix="reprint_")
         try:
             pa, pb = os.path.join(d, "original.pdf"), os.path.join(d, "production.pdf")
@@ -74,6 +75,36 @@ def render(_hero):
     st.markdown(f'<div class="{box}"><b>{icon} {head}</b><br>{sub}</div>', unsafe_allow_html=True)
     for f in r["faults"]:
         st.markdown(f"- **{f}**")
+
+    if r["fixable"]:
+        st.markdown("#### Fixed file")
+        st.markdown("Puts the customer's original artwork back into our production file and keeps the cut path.")
+        fixed = st.session_state.get("rp_fixed")
+        if not fixed or fixed[0] != sig:
+            if st.button("🛠  Make a fixed file", use_container_width=True):
+                d = tempfile.mkdtemp(prefix="reprint_")
+                try:
+                    pa, pb, out = (os.path.join(d, n) for n in ("original.pdf", "production.pdf", "fixed.pdf"))
+                    for path, up in ((pa, up_a), (pb, up_b)):
+                        with open(path, "wb") as fh:
+                            fh.write(up.getbuffer())
+                    with st.spinner("Repairing the file, then checking it against the original…"):
+                        ok, msg = rc.make_fixed(pa, pb, out)
+                    if ok:
+                        with open(out, "rb") as fh:
+                            st.session_state.rp_fixed = fixed = (sig, fh.read(), msg)
+                    else:
+                        st.warning(msg)
+                except Exception as e:
+                    st.error(f"❌ {e}")
+                finally:
+                    shutil.rmtree(d, True)
+        if fixed and fixed[0] == sig:
+            st.success(fixed[2])
+            stem = os.path.splitext(up_b.name)[0]
+            st.download_button("⬇  Download fixed file", fixed[1], file_name=f"{stem}_FIXED.pdf",
+                               mime="application/pdf", use_container_width=True)
+            st.caption("Our own changes to that image, like rich black, are not in this file. Look it over before it goes to print.")
 
     boxes = r["boxes"]
     if boxes:

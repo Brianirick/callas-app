@@ -228,7 +228,7 @@ st.markdown("""
     .main .block-container { max-width: 1200px; margin: 0 auto; padding-top: 1rem; }
 
     /* Floating nav pill: wordmark + page buttons in one graphite pill */
-    .st-key-nav { max-width: 1290px; margin: 0 auto; background: #191919; border-radius: 99px; padding: 6px 12px;
+    .st-key-nav { max-width: 760px; margin: 0 auto; background: #191919; border-radius: 99px; padding: 6px 12px;
         box-shadow: 0 10px 24px rgba(83,81,243,0.30); }
     .st-key-nav [data-testid="stHorizontalBlock"] { gap: 4px; align-items: center; }
     .st-key-nav .stButton>button {
@@ -353,6 +353,12 @@ st.markdown("""
     .stButton>button p, .stDownloadButton>button p { font-family: 'Orbitron', 'Inter', sans-serif !important; font-size: 0.7rem !important; font-weight: 600 !important; letter-spacing: 0.09em; text-transform: uppercase; }
     .st-key-nav .stButton>button, .st-key-nav .stButton>button p { font-size: 0.58rem !important; letter-spacing: 0.02em; }
     .st-key-nav .stButton>button { padding-left: 0.3rem !important; padding-right: 0.3rem !important; }
+    .st-key-subnav { max-width: 1060px; margin: 0.4rem auto 0 auto; }
+    .st-key-subnav [data-testid="stHorizontalBlock"] { gap: 8px; }
+    .st-key-subnav > div > [data-testid="stHorizontalBlock"], .st-key-subnav > [data-testid="stHorizontalBlock"], .st-key-subnav > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] { gap: 32px; }
+    .pf-subnav-k { font-size: 0.78rem; font-weight: 600; color: #b79aff; padding-left: 0.4rem; }
+    .st-key-subnav .stButton>button { padding: 0.35rem 0.4rem !important; }
+    .st-key-subnav .stButton>button, .st-key-subnav .stButton>button p { font-size: 0.6rem !important; letter-spacing: 0.03em; }
     .stButton>button[kind="primary"]:not(.x), [data-testid="stFileUploaderDropzone"] button { text-shadow: none; box-shadow: none; }
     .st-key-nav .stButton>button[kind="primary"] { box-shadow: 0 0 16px rgba(255,255,255,0.25) !important; }
     .pf-kicker, .pf-desc-k, .pf-row-k, .pf-pill { font-family: 'Orbitron', 'Inter', sans-serif; }
@@ -926,7 +932,7 @@ try:
 except TypeError:            # older Streamlit without container keys: plain container, no pill
     _nav_box = st.container()
 with _nav_box:
-    nav0, nav1, nav2, nav3, nav4, nav5, nav6, nav7 = st.columns([0.72, 1.05, 1.15, 1.4, 1.4, 1.12, 1.35, 1.3])
+    nav0, nav1, nav2, nav3 = st.columns([0.8, 1.2, 1.2, 1.2])
     with nav0:
         st.markdown('<div style="font-size:0.85rem;font-weight:700;letter-spacing:-0.3px;padding:0 0 0 0.9rem;margin-top:-0.45rem;line-height:2.4;">PreFlow</div>', unsafe_allow_html=True)
     with nav1:
@@ -938,27 +944,31 @@ with _nav_box:
             st.session_state.page = "build"
             st.rerun()
     with nav3:
-        if st.button("📋  Preflight Check", use_container_width=True, type="primary" if _cur=="preflight" else "secondary"):
-            st.session_state.page = "preflight"
-            st.rerun()
-    with nav4:
-        if st.button("🔍  Pixelation Check", use_container_width=True, type="primary" if _cur=="pixelation" else "secondary"):
-            st.session_state.page = "pixelation"
-            st.rerun()
-    with nav5:
-        if st.button("🎨  Color Check", use_container_width=True, type="primary" if _cur=="color" else "secondary"):
-            st.session_state.page = "color"
-            st.rerun()
-    with nav6:
-        if st.button("📐  Fit to Template", use_container_width=True, type="primary" if _cur=="fit" else "secondary"):
-            st.session_state.page = "fit"
-            st.rerun()
-    with nav7:
-        if st.button("🧪  Reprint Check", use_container_width=True, type="primary" if _cur=="reprint" else "secondary"):
-            st.session_state.page = "reprint"
+        if st.button("🔍  File Check", use_container_width=True, type="primary" if _cur not in ("run", "build") else "secondary"):
+            st.session_state.page = "everything"
             st.rerun()
 
-
+# File Check sub-menu. To add a check: one line here, plus its page at the bottom of this file.
+CHECKS = [
+    ("Before production", [("everything", "Check Everything", 1.45), ("preflight", "Preflight", 1.0), ("color", "Color", 0.8),
+                           ("pixelation", "Pixelation", 1.05), ("fit", "Fit to Template", 1.35)]),
+    ("After production", [("reprint", "Reprint Check", 1.3)]),
+]
+if _cur not in ("run", "build"):
+    try:
+        _sub_box = st.container(key="subnav")
+    except TypeError:
+        _sub_box = st.container()
+    with _sub_box:
+        _groups = st.columns([sum(c[2] for c in g[1]) for g in CHECKS])
+        for _gcol, (_gname, _items) in zip(_groups, CHECKS):
+            with _gcol:
+                st.markdown(f'<div class="pf-subnav-k">{_gname}</div>', unsafe_allow_html=True)
+                for _c, (_key, _label, _) in zip(st.columns([c[2] for c in _items]), _items):
+                    with _c:
+                        if st.button(_label, key="sub_" + _key, use_container_width=True, type="primary" if _cur == _key else "secondary"):
+                            st.session_state.page = _key
+                            st.rerun()
 
 page = st.session_state.page
 
@@ -2202,12 +2212,12 @@ elif page == "pixelation":
                 with st.spinner("Checking…"):
                     px_dir = tempfile.mkdtemp(prefix="pixcheck_")
                     try:
-                        import callas_api as _capi
+                        import file_checks as _fk
                         px_raw = os.path.join(px_dir, "in.bin")
                         with open(px_raw, "wb") as _fh:
                             _fh.write(px_up.getbuffer())
-                        info = _capi._pixel_analyze(px_raw, px_dir, float(px_width), float(px_warn), float(px_fail))
-                        crops = _capi._pixel_crops(px_raw, info, 100, float(px_crop_in), int(px_max))
+                        info, crops = _fk.pixelation(px_raw, px_dir, float(px_width), float(px_warn), float(px_fail),
+                                                     float(px_crop_in), int(px_max))
                         st.session_state.px_result = (info, [(n, d, r) for n, d, r in crops], px_up.name)
                     except Exception as e:
                         st.session_state.pop("px_result", None)
@@ -2271,6 +2281,11 @@ elif page == "pixelation":
 # ══════════════════════════════════════════════════════════════════════════════
 # PAGE: COLOR CHECK (RGB / Pantone)
 # ══════════════════════════════════════════════════════════════════════════════
+elif page == "everything":
+    import everything_page
+    everything_page.render(_hero, PROFILES_DIR, lambda name: fetch_pdf_from_s3(name, "overlay"))
+
+
 elif page == "color":
     import color_page
     color_page.render(_hero)

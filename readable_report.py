@@ -91,6 +91,71 @@ def fit(res):
                 tables=[("Objects in the way", ("Object", "Layer", "Where, after scaling"), tab)] if tab else [])
 
 
+RICH = {"60% Cyan + 50% Magenta + 50% Yellow + 100% Black": "60/50/50/100", "75% Cyan + 75% Magenta + 75% Yellow + 100% Black": "75/75/75/100"}
+
+
+def reprint(r, swaps=None):
+    """Why a production file went wrong: {short, happened, looks, why, next} from reprint_check.check().
+
+    swaps = the image-changing color swaps from the Callas profile (None = no profile given). Only what was
+    measured is stated as fact; the cause stays "most likely" until the profile shows the same swap.
+    """
+    ev, rows = r.get("events") or [], r.get("rows") or []
+    copied, empty = [e for e in ev if e["type"] == "copied"], [e for e in ev if e["type"] == "empty"]
+    happened, looks, why = [], [], []
+    if copied or empty:
+        happened.append("These colors are inside a flattened image. Each ink in it is stored separately, like its own printing plate.")
+    for e in copied:
+        if e["sure"]:
+            happened.append(f"In our production file, the {e['over']} plate was replaced with a copy of the {e['source']} plate. The original {e['over']} art is gone.")
+            gone = any(e["over"] in x["Original"] and e["source"] not in x["Original"] and x["Production"] == "no ink" for x in rows)
+            looks.append(f"Anything in {e['source']} now has {e['over']} printed on top of it, so the color comes out wrong.")
+            looks.append(f"Anything in {e['over']} {'lost its ink and disappears' if gone else 'is missing or in the wrong place'}.")
+        else:
+            happened.append(f"In our production file, {e['source']} and {e['over']} became the same plate. They were different in the original.")
+            looks.append(f"Anything using {e['source']} or {e['over']} prints in the wrong color or goes missing.")
+    for e in empty:
+        happened.append(f"The {e['ink']} plate has art in the original and is empty in our production file.")
+        looks.append(f"Anything in {e['ink']} is missing.")
+    black = next((RICH[x["Production"]] for x in rows if x["Original"] == "100% Black" and x["Production"] in RICH), None)
+    if black:
+        happened.append(f"Black inside the image was also changed to rich black ({black}).")
+        seen = f"0/0/0/100 to {black}"
+        hit = next((x for x in swaps or [] if x.endswith(seen)), None)
+        if hit:
+            why.append(f"Our rich black fix changed the image. It is meant for text and shapes only, but this profile has one swap ({seen}) that also runs on images. The same change is in this file.")
+            why.append("When Callas rewrote the image for that swap, the Pantone plates came out wrong.")
+        else:
+            why.append("Most likely our rich black fix. It is meant for text and shapes only, but black inside this image changed too, so it ran on the image.")
+            why.append("This profile has no swap that explains it, so check that it is the profile this job used." if swaps is not None
+                       else "Add the Callas profile above and compare again to confirm which setting did it.")
+    elif copied or empty:
+        why.append("One of our color steps rewrote the image. " + (
+            "These swaps in the profile also run on images: " + "; ".join(swaps) + "." if swaps else
+            "This profile has no swap that explains it, so check that it is the profile this job used." if swaps is not None else
+            "Add the Callas profile above and compare again to look for the setting."))
+    if not happened:
+        return None
+    e = copied[0] if copied else None
+    short = (f"Our process replaced {e['over']} with a copy of {e['source']}." if e and e["sure"] else
+             f"Our process mixed up {e['source']} and {e['over']}." if e else
+             f"Our process removed {empty[0]['ink']}.") + " The customer's original has the inks right."
+    nxt = (["Make a fixed file below, and check it before it goes to print."] if r.get("fixable") else
+           ["Run the customer's original through the process again, then compare it here."])
+    nxt.append("Set that black swap to text and shapes only, so it can't happen again." if black else "Fix the color step before running other files with Pantones inside a flattened image.")
+    return dict(short=short, happened=happened, looks=looks, why=why, next=nxt)
+
+
+def reprint_html(x):
+    e = html.escape
+    out = []
+    for title, key in (("What happened", "happened"), ("What it does to the print", "looks"), ("Why it happened", "why"), ("What to do", "next")):
+        if x[key]:
+            out.append(f'<p style="font-size:1.05rem;font-weight:600;color:#fff;margin:1.1rem 0 0.3rem;">{title}</p>'
+                       + "".join(f'<p style="color:#e6e6e6;margin:0 0 0.45rem;line-height:1.5;max-width:900px;">{e(t)}</p>' for t in x[key]))
+    return "".join(out)
+
+
 def to_html(r):
     e = html.escape
     line = "border-bottom:1px solid #333;padding:9px 14px 9px 0;text-align:left;vertical-align:top;font-size:0.92rem;line-height:1.4;"

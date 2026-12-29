@@ -152,7 +152,8 @@ def fmt(v, inks):
     return ' + '.join(parts) or 'no ink'
 
 
-def compare_images(a, b, out, rows):
+def compare_images(a, b, out, rows, events=None):
+    events = [] if events is None else events
     (na, ia), (nb, ib) = a, b
     (fa, inka), (fb, inkb) = cs_info(ia.get('/ColorSpace')), cs_info(ib.get('/ColorSpace'))
     out.append(f'IMAGE {na}: {int(ia.Width)}x{int(ia.Height)} {fa} [{", ".join(inka)}]')
@@ -180,9 +181,14 @@ def compare_images(a, b, out, rows):
                                np.array_equal(A[..., inka.index(inkb[i])], A[..., inka.index(inkb[j])]))
                 if not same_before:
                     out.append(f'  FAULT {inkb[i]} and {inkb[j]} hold the same data in production, but not in the original: one was copied over the other')
+                    # the ink that still matches the original is the source; the other one was overwritten
+                    kept = [inkb[c] in inka and np.array_equal(B[..., c], A[..., inka.index(inkb[c])]) for c in (i, j)]
+                    src, dst = (j, i) if kept == [False, True] else (i, j)
+                    events.append(dict(type='copied', source=inkb[src], over=inkb[dst], sure=kept.count(True) == 1))
     for k, ink in enumerate(inka):
         if A[..., k].any() and ink in inkb and not B[..., inkb.index(ink)].any():
             out.append(f'  FAULT {ink} is used in the original and empty in production')
+            events.append(dict(type='empty', ink=ink))
     if inka == inkb:
         ch = [i for k, i in enumerate(inka) if (A[..., k] != B[..., k]).any()]
         out.append(f'  CHANGE inks with changed values: {", ".join(ch)}')
@@ -253,7 +259,7 @@ def crop(im, box, pad=0.12):
 
 def check(original, production):
     A, B = describe(original), describe(production)
-    faults, notes, rows, log = [], [], [], []
+    faults, notes, rows, log, events = [], [], [], [], []
     broken, fixable = 0, True
     if A['media'] != B['media']:
         notes.append(f'Page size changed: {A["media"][2:]} in to {B["media"][2:]} in.')
@@ -279,7 +285,7 @@ def check(original, production):
             continue
         left.remove(hit)
         n0 = len(log)
-        compare_images(im, hit, log, rows)
+        compare_images(im, hit, log, rows, events)
         if any('FAULT' in x for x in log[n0:]):
             broken += 1
             same = (int(hit[1].Width), int(hit[1].Height)) == size
@@ -301,7 +307,7 @@ def check(original, production):
     if A['pages'] > 1 or B['pages'] > 1:
         notes.append('Only page 1 was compared.')
     status = 'fault' if faults else 'review' if (boxes or not aligned) else 'match'
-    return dict(status=status, fixable=bool(broken) and fixable and aligned, faults=faults, notes=notes, risks=risks, rows=rows, boxes=boxes, log=log,
+    return dict(status=status, fixable=bool(broken) and fixable and aligned, faults=faults, notes=notes, risks=risks, rows=rows, boxes=boxes, log=log, events=events,
                 original_img=a, production_img=b,
                 spots=(sorted(A['spots']), sorted(B['spots'])), size=(A['media'], B['media']))
 

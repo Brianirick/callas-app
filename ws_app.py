@@ -2275,7 +2275,8 @@ elif page == "pixelation":
             st.download_button("⬇  Download crops (pic1.jpg, pic2.jpg …)", _zb.getvalue(),
                                file_name="pixelation-crops.zip", mime="application/zip")
         with st.expander("Full report"):
-            st.json({k: v for k, v in info.items() if k != "is_pdf"})
+            import readable_report as _rr
+            _rr.show(_rr.pixelation(info), {k: v for k, v in info.items() if k != "is_pdf"}, "pixelation")
 
 
 # ══════════════════════════════════════════════════════════════════════════════

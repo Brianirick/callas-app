@@ -15,6 +15,7 @@ from pathlib import Path
 import streamlit as st
 
 import fit_check as fc
+import readable_report as rr
 
 
 def _jpeg_uri(im, quality=88):
@@ -165,4 +166,4 @@ def render(_hero, profiles_dir, fetch_overlay):
         with open(out, "rb") as fh:
             st.download_button("⬇  Download scaled PDF", fh.read(), file_name=f"{stem}_scaled.pdf", mime="application/pdf")
     with st.expander("Full report"):
-        st.json(res)
+        rr.show(rr.fit(res), res, "fit")

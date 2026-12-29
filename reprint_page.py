@@ -11,6 +11,7 @@ import tempfile
 
 import streamlit as st
 
+import readable_report as rr
 import reprint_check as rc
 
 VERDICT = {
@@ -72,9 +73,21 @@ def render(_hero):
     r = saved[1]
     st.divider()
     box, icon, head, sub = VERDICT[r["status"]]
+    prof, prof_err = None, None
+    if up_k:
+        try:
+            prof = rc.read_profile(up_k.getvalue())
+        except Exception as e:
+            prof_err = e
+    why = rr.reprint(r, prof[1] if prof else None) if r["status"] == "fault" else None
+    if why:
+        sub = html.escape(why["short"]) + "<br>Do not reprint from this production file."
     st.markdown(f'<div class="{box}"><b>{icon} {head}</b><br>{sub}</div>', unsafe_allow_html=True)
-    for f in r["faults"]:
-        st.markdown(f"- **{f}**")
+    if why:
+        st.markdown(rr.reprint_html(why), unsafe_allow_html=True)
+    else:
+        for f in r["faults"]:
+            st.markdown(f"- **{f}**")
 
     if r["fixable"]:
         st.markdown("#### Fixed file")
@@ -135,14 +148,14 @@ def render(_hero):
             st.markdown(f"- {x}")
     if up_k:
         st.markdown("#### Callas profile")
-        try:
-            name, flags = rc.read_profile(up_k.getvalue())
+        if prof_err:
+            st.error(f"This profile could not be read: {prof_err}")
+        else:
+            name, flags = prof
             if flags:
                 st.warning(f"{name} has {len(flags)} color swap{'s' if len(flags) != 1 else ''} that also change{'s' if len(flags) == 1 else ''} images:")
                 for x in flags:
                     st.markdown(f"- {x}")
             else:
                 st.success(f"{name}: every color swap skips images.")
-        except Exception as e:
-            st.error(f"This profile could not be read: {e}")
     st.caption("Compares page 1 only. It cannot see problems that start at the RIP or the printer.")

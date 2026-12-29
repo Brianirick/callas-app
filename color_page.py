@@ -12,6 +12,7 @@ import tempfile
 import streamlit as st
 
 import color_check as cc
+import readable_report as rr
 
 
 def _jpeg_uri(im, quality=90):
@@ -226,4 +227,4 @@ def render(_hero):
             extra = f"  `{tag} · shift ΔE {s['de']}`" if tag else ""
             st.markdown(f"{icon}  **{s['name']}** - {s['reason']}{extra}")
     with st.expander("Full report"):
-        st.json({k: v for k, v in info.items() if k != "image_examples"})
+        rr.show(rr.color(info), {k: v for k, v in info.items() if k != "image_examples"}, "color")
